@@ -1,0 +1,73 @@
+package repository
+
+import (
+	"database/sql"
+	"shop/internal/model"
+)
+
+
+type UserRepository struct {
+    db *sql.DB
+}
+
+func NewUserRepository(db *sql.DB) *UserRepository {
+    return &UserRepository{db: db}
+}
+
+func (r *UserRepository) Create(user model.User) (int64, error) {
+    result, err := r.db.Exec(
+        `INSERT INTO users (email, password_hash, name, role, balance)
+         VALUES (?, ?, ?, ?, ?)`,
+        user.Email, user.PasswordHash, user.Name, user.Role, user.Balance,
+    )
+    if err != nil {
+        return 0, err
+    }
+    return result.LastInsertId()
+}
+
+func (r *UserRepository) GetByEmail(email string) (*model.User, error) {
+    user := &model.User{}
+    err := r.db.QueryRow(
+        `SELECT id, email, password_hash, name, role, balance
+         FROM users WHERE email = ?`,
+        email,
+    ).Scan(
+        &user.ID, &user.Email, &user.PasswordHash,
+        &user.Name, &user.Role, &user.Balance,
+    )
+    if err == sql.ErrNoRows {
+        return nil, nil
+    }
+    if err != nil {
+        return nil, err
+    }
+    return user, nil
+}
+
+func (r *UserRepository) GetByID(id int64) (*model.User, error) {
+    user := &model.User{}
+    err := r.db.QueryRow(
+        `SELECT id, email, password_hash, name, role, balance
+         FROM users WHERE id = ?`,
+        id,
+    ).Scan(
+        &user.ID, &user.Email, &user.PasswordHash,
+        &user.Name, &user.Role, &user.Balance,
+    )
+    if err == sql.ErrNoRows {
+        return nil, nil
+    }
+    if err != nil {
+        return nil, err
+    }
+    return user, nil
+}
+
+func (r *UserRepository) UpdateBalance(id int64, newBalance float64) error {
+    _, err := r.db.Exec(
+        `UPDATE users SET balance = ? WHERE id = ?`,
+        newBalance, id,
+    )
+    return err
+}
