@@ -35,7 +35,7 @@ func (r *ProductRepository) GetAll() ([]model.Product, error) {
 func (r *ProductRepository) Create(product model.Product) (int64, error) {
 	result, err := r.db.Exec(`
 		INSERT INTO products(name, description, price, image_url, category, stock)
-		VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		VALUES(?, ?, ?, ?, ?, ?)`,
 		product.Name, product.Description, product.Price, product.ImageURL,
 		product.Category, product.Stock,
 	)
