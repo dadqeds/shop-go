@@ -7,6 +7,5 @@ type Product struct {
     Price       float64 `json:"price"`
     ImageURL    string  `json:"image_url"`
     Category    string  `json:"category"`
-    Size        string  `json:"size"`
     Stock       int     `json:"stock"`
 }

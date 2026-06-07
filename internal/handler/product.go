@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"log"
 	"net/http"
 	"shop/internal/model"
 	"shop/internal/service"
@@ -15,7 +16,6 @@ type CreateProductRequest struct {
     Price       float64 `json:"price"`
     ImageURL    string  `json:"image_url"`
     Category    string  `json:"category"`
-    Size        string  `json:"size"`
     Stock       int     `json:"stock"`
 }
 
@@ -67,13 +67,13 @@ func (h *ProductHandler) Create(c *gin.Context){
         Price:       req.Price,
         ImageURL:    req.ImageURL,
         Category:    req.Category,
-        Size:        req.Size,
         Stock:       req.Stock,
     }
 
 	p,err := h.productService.Create(product)
 	if err != nil{
-		c.JSON(http.StatusInternalServerError,gin.H{"error": err.Error()})
+		log.Println("Create product error:", err)
+		c.JSON(http.StatusBadRequest,gin.H{"error": err.Error()})
 	return
 	}
 	c.JSON(http.StatusCreated,p)
@@ -88,7 +88,7 @@ func (h *ProductHandler) Update(c *gin.Context){
 	}
 	product, err := h.productService.GetByID(id)
 	if err != nil{
-		c.JSON(http.StatusInternalServerError, gin.H{"error":err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error":err.Error()})
 		return
 	}
 	if product == nil {
@@ -107,7 +107,6 @@ func (h *ProductHandler) Update(c *gin.Context){
         Price:       req.Price,
         ImageURL:    req.ImageURL,
         Category:    req.Category,
-        Size:        req.Size,
         Stock:       req.Stock,
     }
 	err = h.productService.Update(p)

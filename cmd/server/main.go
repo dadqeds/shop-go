@@ -33,6 +33,7 @@ func main() {
     authHandler := handler.NewAuthHandler(authService)
 	productHandler := handler.NewProductHandler(productService)
 	adminHandler := handler.NewAdminHandler(userService, orderService)
+	userHandler := handler.NewUserHandler(userService)
 
     r := gin.Default()
 
@@ -47,6 +48,8 @@ func main() {
 	auth.POST("/orders", orderHandler.Create)
 	auth.GET("/orders", orderHandler.GetMyOrders)
 	auth.GET("/orders/:id", orderHandler.GetByID)
+	auth.GET("/me", userHandler.Me)
+
 
 
     admin := r.Group("/api/admin")

@@ -14,7 +14,7 @@ func NewProductRepository(db *sql.DB) *ProductRepository {
 }
 
 func (r *ProductRepository) GetAll() ([]model.Product, error) {
-	rows, err := r.db.Query(`SELECT id, name, description, price, image_url, category, size, stock FROM products`)
+	rows, err := r.db.Query(`SELECT id, name, description, price, image_url, category, stock FROM products`)
 	if err != nil {
 		return nil, err
 	}
@@ -23,7 +23,7 @@ func (r *ProductRepository) GetAll() ([]model.Product, error) {
 	var products []model.Product
 	for rows.Next() {
 		var p model.Product
-		err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Price, &p.ImageURL, &p.Category, &p.Size, &p.Stock)
+		err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Price, &p.ImageURL, &p.Category, &p.Stock)
 		if err != nil {
 			return nil, err
 		}
@@ -34,10 +34,10 @@ func (r *ProductRepository) GetAll() ([]model.Product, error) {
 
 func (r *ProductRepository) Create(product model.Product) (int64, error) {
 	result, err := r.db.Exec(`
-		INSERT INTO products(name, description, price, image_url, category, size, stock)
+		INSERT INTO products(name, description, price, image_url, category, stock)
 		VALUES(?, ?, ?, ?, ?, ?, ?)`,
 		product.Name, product.Description, product.Price, product.ImageURL,
-		product.Category, product.Size, product.Stock,
+		product.Category, product.Stock,
 	)
 	if err != nil {
 		return 0, err
@@ -48,12 +48,12 @@ func (r *ProductRepository) Create(product model.Product) (int64, error) {
 func (r *ProductRepository) GetByID(id int64) (*model.Product, error) {
 	product := &model.Product{}
 	err := r.db.QueryRow(`
-		SELECT id, name, description, price, image_url, category, size, stock
+		SELECT id, name, description, price, image_url, category, stock
 		FROM products WHERE id = ?`,
 		id,
 	).Scan(
 		&product.ID, &product.Name, &product.Description, &product.Price, &product.ImageURL,
-		&product.Category, &product.Size, &product.Stock,
+		&product.Category, &product.Stock,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -68,16 +68,20 @@ func (r *ProductRepository) Update(product model.Product) error {
 	_, err := r.db.Exec(`
 		UPDATE products
 		SET name = ?, description = ?, price = ?, image_url = ?,
-		    category = ?, size = ?, stock = ?
+		    category = ?, stock = ?
 		WHERE id = ?`,
 		product.Name, product.Description, product.Price, product.ImageURL,
-		product.Category, product.Size, product.Stock,
+		product.Category, product.Stock,
 		product.ID,
 	)
 	return err
 }
 
 func (r *ProductRepository) Delete(id int64) error {
-	_, err := r.db.Exec(`DELETE FROM products WHERE id = ?`, id)
-	return err
+    _, err := r.db.Exec(`DELETE FROM order_items WHERE product_id = ?`, id)
+    if err != nil {
+        return err
+    }
+    _, err = r.db.Exec(`DELETE FROM products WHERE id = ?`, id)
+    return err
 }
