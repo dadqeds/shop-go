@@ -71,3 +71,24 @@ func (r *UserRepository) UpdateBalance(id int64, newBalance float64) error {
     )
     return err
 }
+
+func (r *UserRepository) GetAll() ([]model.User, error) {
+    rows, err := r.db.Query(
+        `SELECT id, email, name, role, balance FROM users`,
+    )
+    if err != nil {
+        return nil, err
+    }
+    defer rows.Close()
+
+    var users []model.User
+    for rows.Next() {
+        var u model.User
+        err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Balance)
+        if err != nil {
+            return nil, err
+        }
+        users = append(users, u)
+    }
+    return users, nil
+}
