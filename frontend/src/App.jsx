@@ -6,6 +6,8 @@ import Catalog from './pages/Catalog'
 import Product from './pages/Product'
 import Orders from './pages/Orders'
 import Admin from './pages/Admin'
+import Profile from './pages/Profile'
+import Cart from './pages/Cart'
 
 function PrivateRoute({ children, adminOnly }) {
   const token = localStorage.getItem('token')
@@ -35,6 +37,8 @@ export default function App() {
         <Route path="/product/:id" element={<PrivateRoute><Product /></PrivateRoute>} />
         <Route path="/orders" element={<PrivateRoute><Orders /></PrivateRoute>} />
         <Route path="/admin" element={<PrivateRoute adminOnly><Admin /></PrivateRoute>} />
+        <Route path="/profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
+        <Route path="/cart" element={<PrivateRoute><Cart /></PrivateRoute>} />
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>
     </BrowserRouter>

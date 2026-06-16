@@ -17,10 +17,11 @@ export default function Login() {
     try {
       if (mode === 'login') {
         const res = await authAPI.login({ email: form.email, password: form.password })
-        localStorage.setItem('token', res.data.token)
-        const payload = JSON.parse(atob(res.data.token.split('.')[1]))
+        localStorage.setItem('token', res.data.access_token)
+        localStorage.setItem('refresh_token', res.data.refresh_token)
+        const payload = JSON.parse(atob(res.data.access_token.split('.')[1]))
         const meRes = await fetch('/api/me', {
-          headers: { Authorization: `Bearer ${res.data.token}` }
+          headers: { Authorization: `Bearer ${res.data.access_token}` }
         })
         if (meRes.ok) {
           const user = await meRes.json()

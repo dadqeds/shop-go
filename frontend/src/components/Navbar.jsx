@@ -1,11 +1,15 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { cartAPI } from "../api";
 
 export default function Navbar({ theme, toggleTheme }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [user, setUser] = useState(() =>
     JSON.parse(localStorage.getItem("user") || "null"),
+  );
+  const [cartCount, setCartCount] = useState(
+    parseInt(localStorage.getItem("cartCount") || "0"),
   );
 
   useEffect(() => {
@@ -20,7 +24,21 @@ export default function Navbar({ theme, toggleTheme }) {
         }
       })
       .catch(() => {});
+    cartAPI.get()
+      .then((r) => {
+        const count = (r.data || []).length;
+        localStorage.setItem("cartCount", count);
+        setCartCount(count);
+      })
+      .catch(() => {});
   }, [location.pathname]);
+
+  useEffect(() => {
+    const update = () =>
+      setCartCount(parseInt(localStorage.getItem("cartCount") || "0"));
+    window.addEventListener("cartChanged", update);
+    return () => window.removeEventListener("cartChanged", update);
+  }, []);
 
   const logout = () => {
     localStorage.removeItem("token");
@@ -83,6 +101,36 @@ export default function Navbar({ theme, toggleTheme }) {
           }}
         >
           Заказы
+        </Link>
+        <Link
+          to="/profile"
+          style={{
+            fontSize: 11, letterSpacing: ".1em", textTransform: "uppercase",
+            color: active("/profile") ? "var(--text)" : "var(--text-muted)",
+            fontWeight: active("/profile") ? 500 : 400,
+          }}
+        >
+          Профиль
+        </Link>
+        <Link
+          to="/cart"
+          style={{
+            fontSize: 11, letterSpacing: ".1em", textTransform: "uppercase",
+            color: active("/cart") ? "var(--text)" : "var(--text-muted)",
+            fontWeight: active("/cart") ? 500 : 400,
+            position: "relative",
+          }}
+        >
+          Корзина
+          {cartCount > 0 && (
+            <span style={{
+              position: "absolute", top: -6, right: -10,
+              background: "var(--accent)", color: "var(--bg)",
+              fontSize: 8, fontWeight: 600, letterSpacing: 0,
+              width: 14, height: 14, borderRadius: "50%",
+              display: "flex", alignItems: "center", justifyContent: "center",
+            }}>{cartCount}</span>
+          )}
         </Link>
         {isAdmin && (
           <Link

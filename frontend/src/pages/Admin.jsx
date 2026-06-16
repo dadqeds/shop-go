@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { adminAPI, productsAPI } from "../api";
 
 const tabs = ["Пользователи", "Товары", "Заказы"];
+
+import { CATEGORIES, SIZES } from '../constants'
+
 const STATUS_LABEL = {
   pending: "В обработке",
   paid: "Оплачен",
@@ -30,6 +33,14 @@ export default function Admin() {
   const [showProductForm, setShowProductForm] = useState(false);
   const [msg, setMsg] = useState("");
   const [msgError, setMsgError] = useState(false);
+
+  const selectedSizes = productForm.size ? productForm.size.split(',').filter(Boolean) : []
+  const toggleSize = (s) => {
+    const updated = selectedSizes.includes(s)
+      ? selectedSizes.filter(x => x !== s)
+      : [...selectedSizes, s]
+    setProductForm(f => ({ ...f, size: updated.join(',') }))
+  }
 
   const flash = (m, isError = false) => {
     setMsg(m);
@@ -393,7 +404,6 @@ export default function Admin() {
                         ["description", "Описание"],
                         ["price", "Цена"],
                         ["image_url", "URL фото"],
-                        ["category", "Категория"],
                         ["stock", "Количество"],
                       ].map(([key, label]) => (
                         <div key={key}>
@@ -420,6 +430,45 @@ export default function Admin() {
                           />
                         </div>
                       ))}
+
+                      <div>
+                        <div style={{ fontSize: 9, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--text-muted)", marginBottom: 4 }}>
+                          Категория
+                        </div>
+                        <select
+                          value={productForm.category}
+                          onChange={e => setProductForm(f => ({ ...f, category: e.target.value }))}
+                          style={{ ...inputStyle, cursor: 'pointer' }}
+                        >
+                          <option value="">— не выбрано —</option>
+                          {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </div>
+
+                      <div>
+                        <div style={{ fontSize: 9, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--text-muted)", marginBottom: 8 }}>
+                          Размеры
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {SIZES.map(s => (
+                            <button
+                              key={s}
+                              type="button"
+                              onClick={() => toggleSize(s)}
+                              style={{
+                                width: 36, height: 36,
+                                border: selectedSizes.includes(s) ? '1px solid var(--text)' : '0.5px solid var(--border)',
+                                background: selectedSizes.includes(s) ? 'var(--text)' : 'transparent',
+                                color: selectedSizes.includes(s) ? 'var(--bg)' : 'var(--text)',
+                                fontSize: 9, letterSpacing: '.06em', textTransform: 'uppercase',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {s}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                     <div style={{ display: "flex", gap: 8 }}>
                       <button
