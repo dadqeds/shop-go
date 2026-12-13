@@ -33,12 +33,12 @@ type RefreshRequest struct {
 func (h *AuthHandler) Register(c *gin.Context) {
 	var req RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный формат запроса"})
+		reject(c, http.StatusBadRequest, "auth.Register", "неверный формат запроса")
 		return
 	}
 	user, err := h.authService.Register(req.Email, req.Password, req.Name)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		fail(c, http.StatusBadRequest, "auth.Register", err)
 		return
 	}
 	c.JSON(http.StatusCreated, user)
@@ -47,12 +47,12 @@ func (h *AuthHandler) Register(c *gin.Context) {
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный формат запроса"})
+		reject(c, http.StatusBadRequest, "auth.Login", "неверный формат запроса")
 		return
 	}
 	accessToken, refreshToken, err := h.authService.Login(req.Email, req.Password)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		fail(c, http.StatusBadRequest, "auth.Login", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -64,12 +64,12 @@ func (h *AuthHandler) Login(c *gin.Context) {
 func (h *AuthHandler) Refresh(c *gin.Context) {
 	var req RefreshRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный формат запроса"})
+		reject(c, http.StatusBadRequest, "auth.Refresh", "неверный формат запроса")
 		return
 	}
 	accessToken, refreshToken, err := h.authService.Refresh(req.RefreshToken)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		fail(c, http.StatusUnauthorized, "auth.Refresh", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{

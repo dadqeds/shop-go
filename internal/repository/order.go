@@ -3,8 +3,10 @@ package repository
 import (
 	"database/sql"
 	"fmt"
+	"maps"
+	"math"
 	"shop/internal/model"
-	"time"
+	"slices"
 )
 
 type OrderRepository struct {
@@ -18,7 +20,7 @@ func NewOrderRepository(db *sql.DB) *OrderRepository {
 func (r *OrderRepository) loadItems(orderID int64) ([]model.OrderItem, error) {
 	rows, err := r.db.Query(
 		`SELECT id, order_id, product_id, quantity, price_at_purchase
-		 FROM order_items WHERE order_id = ?`, orderID,
+		 FROM order_items WHERE order_id = $1`, orderID,
 	)
 	if err != nil {
 		return nil, err
@@ -32,8 +34,13 @@ func (r *OrderRepository) loadItems(orderID int64) ([]model.OrderItem, error) {
 		}
 		items = append(items, item)
 	}
-	return items, nil
+	return items, rows.Err()
 }
+
+// OrderError is a business-rule failure that can be shown to the customer.
+type OrderError string
+
+func (e OrderError) Error() string { return string(e) }
 
 func (r *OrderRepository) Create(userID int64, items []model.OrderItem) (*model.Order, error) {
 	tx, err := r.db.Begin()
@@ -41,82 +48,102 @@ func (r *OrderRepository) Create(userID int64, items []model.OrderItem) (*model.
 		return nil, err
 	}
 	defer tx.Rollback()
+	order, err := createOrder(tx, userID, items)
+	if err != nil {
+		return nil, err
+	}
+	return order, tx.Commit()
+}
 
-	var totalAmount float64
-	for i, item := range items {
+func (r *OrderRepository) Checkout(userID int64) (*model.Order, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// Deleting and returning the selected rows claims the cart for this transaction.
+	// A concurrent checkout waits and then sees no rows if this one commits.
+	rows, err := tx.Query(`DELETE FROM cart_items c USING products p WHERE c.user_id = $1 AND c.product_id = p.id AND p.deleted_at IS NULL RETURNING c.product_id, c.quantity`, userID)
+	if err != nil {
+		return nil, err
+	}
+	var items []model.OrderItem
+	for rows.Next() {
+		var item model.OrderItem
+		if err := rows.Scan(&item.ProductID, &item.Quantity); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	order, err := createOrder(tx, userID, items)
+	if err != nil {
+		return nil, err
+	}
+	return order, tx.Commit()
+}
+
+func createOrder(tx *sql.Tx, userID int64, items []model.OrderItem) (*model.Order, error) {
+	if len(items) == 0 {
+		return nil, OrderError("корзина или заказ пусты")
+	}
+	quantities := make(map[int64]int64, len(items))
+	for _, item := range items {
+		if item.ProductID <= 0 || item.Quantity <= 0 || item.Quantity > math.MaxInt32 {
+			return nil, OrderError("недопустимый товар или количество")
+		}
+		quantities[item.ProductID] += int64(item.Quantity)
+		if quantities[item.ProductID] > math.MaxInt32 {
+			return nil, OrderError("недопустимое количество")
+		}
+	}
+	prices := make(map[int64]float64, len(quantities))
+	// Lock all product rows in a consistent order, including for multi-item orders.
+	for _, id := range slices.Sorted(maps.Keys(quantities)) {
 		var price float64
-		var stock int
-		err := tx.QueryRow(
-			`SELECT price, stock FROM products WHERE id = ?`, item.ProductID,
-		).Scan(&price, &stock)
+		err := tx.QueryRow(`UPDATE products SET stock = stock - $1 WHERE id = $2 AND stock >= $1 AND deleted_at IS NULL RETURNING price`, quantities[id], id).Scan(&price)
 		if err == sql.ErrNoRows {
-			return nil, fmt.Errorf("товар %d не найден", item.ProductID)
+			return nil, OrderError(fmt.Sprintf("товар %d недоступен в нужном количестве", id))
 		}
 		if err != nil {
 			return nil, err
 		}
-		if stock < item.Quantity {
-			return nil, fmt.Errorf("товара %d не хватает на складе", item.ProductID)
+		prices[id] = price
+	}
+	var totalCents int64
+	for i := range items {
+		items[i].PriceAtPurchase = prices[items[i].ProductID]
+		priceCents := int64(math.Round(items[i].PriceAtPurchase * 100))
+		if priceCents > (math.MaxInt64-totalCents)/int64(items[i].Quantity) {
+			return nil, OrderError("сумма заказа слишком велика")
 		}
-		totalAmount += price * float64(item.Quantity)
-		items[i].PriceAtPurchase = price
+		totalCents += priceCents * int64(items[i].Quantity)
 	}
-
-	var balance float64
-	if err = tx.QueryRow(`SELECT balance FROM users WHERE id = ?`, userID).Scan(&balance); err != nil {
-		return nil, err
-	}
-	if balance < totalAmount {
-		return nil, fmt.Errorf("недостаточно средств: нужно %.2f, есть %.2f", totalAmount, balance)
-	}
-
-	if _, err = tx.Exec(`UPDATE users SET balance = balance - ? WHERE id = ?`, totalAmount, userID); err != nil {
-		return nil, err
-	}
-	for _, item := range items {
-		if _, err = tx.Exec(`UPDATE products SET stock = stock - ? WHERE id = ?`, item.Quantity, item.ProductID); err != nil {
-			return nil, err
-		}
-	}
-
-	result, err := tx.Exec(
-		`INSERT INTO orders(user_id, status, total_amount) VALUES(?, ?, ?)`,
-		userID, model.StatusPending, totalAmount,
-	)
+	order := &model.Order{UserID: userID, Status: model.StatusPaid, TotalAmount: float64(totalCents) / 100, PaymentMethod: "demo", Items: items}
+	err := tx.QueryRow(`INSERT INTO orders(user_id,status,total_amount,payment_method) VALUES($1,$2,$3,$4) RETURNING id,created_at`, userID, order.Status, order.TotalAmount, order.PaymentMethod).Scan(&order.ID, &order.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
-	orderID, err := result.LastInsertId()
-	if err != nil {
-		return nil, err
-	}
-
-	for i, item := range items {
-		if _, err = tx.Exec(
-			`INSERT INTO order_items(order_id, product_id, quantity, price_at_purchase) VALUES(?, ?, ?, ?)`,
-			orderID, item.ProductID, item.Quantity, item.PriceAtPurchase,
-		); err != nil {
+	for i := range order.Items {
+		item := &order.Items[i]
+		item.OrderID = order.ID
+		err := tx.QueryRow(`INSERT INTO order_items(order_id,product_id,quantity,price_at_purchase) VALUES($1,$2,$3,$4) RETURNING id`, order.ID, item.ProductID, item.Quantity, item.PriceAtPurchase).Scan(&item.ID)
+		if err != nil {
 			return nil, err
 		}
-		items[i].OrderID = orderID
 	}
-
-	order := &model.Order{
-		ID:          orderID,
-		UserID:      userID,
-		Status:      model.StatusPending,
-		TotalAmount: totalAmount,
-		CreatedAt:   time.Now().UTC(),
-		Items:       items,
-	}
-	return order, tx.Commit()
+	return order, nil
 }
 
 func (r *OrderRepository) GetByID(id int64) (*model.Order, error) {
 	order := &model.Order{}
 	err := r.db.QueryRow(
-		`SELECT id, user_id, status, total_amount, created_at FROM orders WHERE id = ?`, id,
-	).Scan(&order.ID, &order.UserID, &order.Status, &order.TotalAmount, &order.CreatedAt)
+		`SELECT id, user_id, status, total_amount, created_at, payment_method FROM orders WHERE id = $1`, id,
+	).Scan(&order.ID, &order.UserID, &order.Status, &order.TotalAmount, &order.CreatedAt, &order.PaymentMethod)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -132,13 +159,13 @@ func (r *OrderRepository) GetByID(id int64) (*model.Order, error) {
 }
 
 func (r *OrderRepository) GetByUserID(userID int64, status model.OrderStatus, limit, offset int) ([]model.Order, error) {
-	query := `SELECT id, user_id, status, total_amount, created_at FROM orders WHERE user_id = ?`
+	query := `SELECT id, user_id, status, total_amount, created_at, payment_method FROM orders WHERE user_id = $1`
 	args := []any{userID}
 	if status != "" {
-		query += ` AND status = ?`
+		query += ` AND status = $2`
 		args = append(args, status)
 	}
-	query += ` ORDER BY created_at DESC LIMIT ? OFFSET ?`
+	query += fmt.Sprintf(` ORDER BY created_at DESC LIMIT $%d OFFSET $%d`, len(args)+1, len(args)+2)
 	args = append(args, limit, offset)
 
 	rows, err := r.db.Query(query, args...)
@@ -148,13 +175,16 @@ func (r *OrderRepository) GetByUserID(userID int64, status model.OrderStatus, li
 	var orders []model.Order
 	for rows.Next() {
 		var o model.Order
-		if err := rows.Scan(&o.ID, &o.UserID, &o.Status, &o.TotalAmount, &o.CreatedAt); err != nil {
+		if err := rows.Scan(&o.ID, &o.UserID, &o.Status, &o.TotalAmount, &o.CreatedAt, &o.PaymentMethod); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		orders = append(orders, o)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	for i := range orders {
 		items, err := r.loadItems(orders[i].ID)
@@ -168,7 +198,7 @@ func (r *OrderRepository) GetByUserID(userID int64, status model.OrderStatus, li
 
 func (r *OrderRepository) GetAll(limit, offset int) ([]model.Order, error) {
 	rows, err := r.db.Query(
-		`SELECT id, user_id, status, total_amount, created_at FROM orders ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+		`SELECT id, user_id, status, total_amount, created_at, payment_method FROM orders ORDER BY created_at DESC LIMIT $1 OFFSET $2`,
 		limit, offset,
 	)
 	if err != nil {
@@ -177,13 +207,16 @@ func (r *OrderRepository) GetAll(limit, offset int) ([]model.Order, error) {
 	var orders []model.Order
 	for rows.Next() {
 		var o model.Order
-		if err := rows.Scan(&o.ID, &o.UserID, &o.Status, &o.TotalAmount, &o.CreatedAt); err != nil {
+		if err := rows.Scan(&o.ID, &o.UserID, &o.Status, &o.TotalAmount, &o.CreatedAt, &o.PaymentMethod); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		orders = append(orders, o)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	for i := range orders {
 		items, err := r.loadItems(orders[i].ID)
@@ -196,65 +229,78 @@ func (r *OrderRepository) GetAll(limit, offset int) ([]model.Order, error) {
 }
 
 func (r *OrderRepository) UpdateStatus(id int64, status model.OrderStatus) error {
-	_, err := r.db.Exec(`UPDATE orders SET status = ? WHERE id = ?`, status, id)
-	return err
+	if status != model.StatusShipped {
+		return OrderError("заказ можно только отметить отправленным")
+	}
+	result, err := r.db.Exec(`UPDATE orders SET status = $1 WHERE id = $2 AND status IN ('paid', 'shipped')`, status, id)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return OrderError("заказ не найден или недоступен для отправки")
+	}
+	return nil
 }
 
 func (r *OrderRepository) Cancel(id, userID int64) error {
+	_, err := r.CancelAndGetProducts(id, userID)
+	return err
+}
+
+// A zero userID is used only by the admin status action.
+func (r *OrderRepository) CancelAndGetProducts(id, userID int64) ([]int64, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
-
-	var ownerID int64
+	var owner int64
 	var status model.OrderStatus
-	var totalAmount float64
-	err = tx.QueryRow(
-		`SELECT user_id, status, total_amount FROM orders WHERE id = ?`, id,
-	).Scan(&ownerID, &status, &totalAmount)
+	err = tx.QueryRow(`SELECT user_id,status FROM orders WHERE id = $1 FOR UPDATE`, id).Scan(&owner, &status)
 	if err == sql.ErrNoRows {
-		return fmt.Errorf("заказ не найден")
+		return nil, OrderError("заказ не найден")
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if ownerID != userID {
-		return fmt.Errorf("нет доступа")
+	if userID != 0 && userID != owner {
+		return nil, OrderError("нет доступа")
 	}
-	if status != model.StatusPending {
-		return fmt.Errorf("отменить можно только заказ в статусе pending")
+	if status == model.StatusCancelled && userID == 0 {
+		return nil, nil
 	}
-
-	rows, err := tx.Query(`SELECT product_id, quantity FROM order_items WHERE order_id = ?`, id)
+	if status != model.StatusPaid {
+		return nil, OrderError("заказ нельзя отменить в текущем статусе")
+	}
+	rows, err := tx.Query(`SELECT product_id,SUM(quantity) FROM order_items WHERE order_id = $1 GROUP BY product_id ORDER BY product_id`, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	type itemRow struct {
-		ProductID int64
-		Qty       int
-	}
-	var itemRows []itemRow
+	quantities := map[int64]int64{}
 	for rows.Next() {
-		var ir itemRow
-		if err := rows.Scan(&ir.ProductID, &ir.Qty); err != nil {
+		var productID, qty int64
+		if err := rows.Scan(&productID, &qty); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
-		itemRows = append(itemRows, ir)
+		quantities[productID] = qty
 	}
 	rows.Close()
-
-	for _, ir := range itemRows {
-		if _, err = tx.Exec(`UPDATE products SET stock = stock + ? WHERE id = ?`, ir.Qty, ir.ProductID); err != nil {
-			return err
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	ids := slices.Sorted(maps.Keys(quantities))
+	for _, id := range ids {
+		if _, err := tx.Exec(`UPDATE products SET stock = stock + $1 WHERE id = $2`, quantities[id], id); err != nil {
+			return nil, err
 		}
 	}
-	if _, err = tx.Exec(`UPDATE users SET balance = balance + ? WHERE id = ?`, totalAmount, userID); err != nil {
-		return err
+	if _, err := tx.Exec(`UPDATE orders SET status = $1 WHERE id = $2`, model.StatusCancelled, id); err != nil {
+		return nil, err
 	}
-	if _, err = tx.Exec(`UPDATE orders SET status = ? WHERE id = ?`, model.StatusCancelled, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return ids, tx.Commit()
 }

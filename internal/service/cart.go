@@ -1,7 +1,8 @@
 package service
 
 import (
-	"fmt"
+	"context"
+	"shop/internal/cache"
 	"shop/internal/model"
 	"shop/internal/repository"
 )
@@ -9,10 +10,11 @@ import (
 type CartService struct {
 	cartRepo  *repository.CartRepository
 	orderRepo *repository.OrderRepository
+	cache     *cache.Products
 }
 
-func NewCartService(cartRepo *repository.CartRepository, orderRepo *repository.OrderRepository) *CartService {
-	return &CartService{cartRepo: cartRepo, orderRepo: orderRepo}
+func NewCartService(cartRepo *repository.CartRepository, orderRepo *repository.OrderRepository, productCache *cache.Products) *CartService {
+	return &CartService{cartRepo: cartRepo, orderRepo: orderRepo, cache: productCache}
 }
 
 func (s *CartService) Get(userID int64) ([]model.CartItem, error) {
@@ -31,28 +33,11 @@ func (s *CartService) Remove(id, userID int64) error {
 	return s.cartRepo.Delete(id, userID)
 }
 
-func (s *CartService) Checkout(userID int64) (*model.Order, error) {
-	items, err := s.cartRepo.GetByUserID(userID)
+func (s *CartService) Checkout(ctx context.Context, userID int64) (*model.Order, error) {
+	order, err := s.orderRepo.Checkout(userID)
 	if err != nil {
 		return nil, err
 	}
-	if len(items) == 0 {
-		return nil, fmt.Errorf("корзина пуста")
-	}
-
-	orderItems := make([]model.OrderItem, len(items))
-	for i, item := range items {
-		orderItems[i] = model.OrderItem{
-			ProductID: item.ProductID,
-			Quantity:  item.Quantity,
-		}
-	}
-
-	order, err := s.orderRepo.Create(userID, orderItems)
-	if err != nil {
-		return nil, err
-	}
-
-	_ = s.cartRepo.Clear(userID)
+	invalidateOrderItems(ctx, s.cache, order.Items)
 	return order, nil
 }

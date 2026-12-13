@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"fmt"
 	"shop/internal/model"
 )
 
@@ -15,24 +16,24 @@ func NewProductRepository(db *sql.DB) *ProductRepository {
 
 func (r *ProductRepository) GetAll(filter model.ProductFilter) ([]model.Product, error) {
 	query := `SELECT id, name, description, price, image_url, category, size, stock, created_at
-	          FROM products WHERE 1=1`
+	          FROM products WHERE deleted_at IS NULL`
 	args := []any{}
 
 	if filter.Search != "" {
-		query += ` AND (name LIKE ? OR description LIKE ?)`
+		query += fmt.Sprintf(` AND (name ILIKE $%d OR description ILIKE $%d)`, len(args)+1, len(args)+1)
 		s := "%" + filter.Search + "%"
-		args = append(args, s, s)
+		args = append(args, s)
 	}
 	if filter.Category != "" {
-		query += ` AND category = ?`
+		query += fmt.Sprintf(` AND category = $%d`, len(args)+1)
 		args = append(args, filter.Category)
 	}
 	if filter.MinPrice > 0 {
-		query += ` AND price >= ?`
+		query += fmt.Sprintf(` AND price >= $%d`, len(args)+1)
 		args = append(args, filter.MinPrice)
 	}
 	if filter.MaxPrice > 0 {
-		query += ` AND price <= ?`
+		query += fmt.Sprintf(` AND price <= $%d`, len(args)+1)
 		args = append(args, filter.MaxPrice)
 	}
 	switch filter.Sort {
@@ -45,7 +46,7 @@ func (r *ProductRepository) GetAll(filter model.ProductFilter) ([]model.Product,
 	default:
 		query += ` ORDER BY id DESC`
 	}
-	query += ` LIMIT ? OFFSET ?`
+	query += fmt.Sprintf(` LIMIT $%d OFFSET $%d`, len(args)+1, len(args)+2)
 	args = append(args, filter.Limit, filter.Offset)
 
 	rows, err := r.db.Query(query, args...)
@@ -64,20 +65,18 @@ func (r *ProductRepository) GetAll(filter model.ProductFilter) ([]model.Product,
 		p.Size = size.String
 		products = append(products, p)
 	}
-	return products, nil
+	return products, rows.Err()
 }
 
 func (r *ProductRepository) Create(product model.Product) (int64, error) {
-	result, err := r.db.Exec(`
+	var id int64
+	err := r.db.QueryRow(`
 		INSERT INTO products(name, description, price, image_url, category, size, stock)
-		VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		VALUES($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
 		product.Name, product.Description, product.Price, product.ImageURL,
 		product.Category, product.Size, product.Stock,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.LastInsertId()
+	).Scan(&id)
+	return id, err
 }
 
 func (r *ProductRepository) GetByID(id int64) (*model.Product, error) {
@@ -85,7 +84,7 @@ func (r *ProductRepository) GetByID(id int64) (*model.Product, error) {
 	var size sql.NullString
 	err := r.db.QueryRow(`
 		SELECT id, name, description, price, image_url, category, size, stock, created_at
-		FROM products WHERE id = ?`, id,
+		FROM products WHERE id = $1 AND deleted_at IS NULL`, id,
 	).Scan(
 		&product.ID, &product.Name, &product.Description, &product.Price, &product.ImageURL,
 		&product.Category, &size, &product.Stock, &product.CreatedAt,
@@ -103,9 +102,9 @@ func (r *ProductRepository) GetByID(id int64) (*model.Product, error) {
 func (r *ProductRepository) Update(product model.Product) error {
 	_, err := r.db.Exec(`
 		UPDATE products
-		SET name = ?, description = ?, price = ?, image_url = ?,
-		    category = ?, size = ?, stock = ?
-		WHERE id = ?`,
+		SET name = $1, description = $2, price = $3, image_url = $4,
+		    category = $5, size = $6, stock = $7
+		WHERE id = $8 AND deleted_at IS NULL`,
 		product.Name, product.Description, product.Price, product.ImageURL,
 		product.Category, product.Size, product.Stock, product.ID,
 	)
@@ -113,17 +112,6 @@ func (r *ProductRepository) Update(product model.Product) error {
 }
 
 func (r *ProductRepository) Delete(id int64) error {
-	tx, err := r.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec(`DELETE FROM order_items WHERE product_id = ?`, id); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(`DELETE FROM products WHERE id = ?`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := r.db.Exec(`UPDATE products SET deleted_at = CURRENT_TIMESTAMP WHERE id = $1 AND deleted_at IS NULL`, id)
+	return err
 }
-

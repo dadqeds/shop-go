@@ -14,10 +14,6 @@ type AdminHandler struct {
 	orderService *service.OrderService
 }
 
-type AddBalanceRequest struct {
-	Amount float64 `json:"amount" binding:"required,gt=0"`
-}
-
 type UpdateStatusRequest struct {
 	Status model.OrderStatus `json:"status" binding:"required"`
 }
@@ -37,7 +33,7 @@ func (h *AdminHandler) GetUsers(c *gin.Context) {
 	}
 	users, err := h.userService.GetAll(limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		fail(c, http.StatusInternalServerError, "admin.GetUsers", err)
 		return
 	}
 	c.JSON(http.StatusOK, users)
@@ -54,49 +50,30 @@ func (h *AdminHandler) GetOrders(c *gin.Context) {
 	}
 	orders, err := h.orderService.GetAll(limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		fail(c, http.StatusInternalServerError, "admin.GetOrders", err)
 		return
 	}
 	c.JSON(http.StatusOK, orders)
-}
-
-func (h *AdminHandler) AddBalance(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
-		return
-	}
-	var req AddBalanceRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный формат запроса"})
-		return
-	}
-	if err = h.userService.AddBalance(id, req.Amount); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"message": "баланс пополнен"})
 }
 
 func (h *AdminHandler) UpdateOrderStatus(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		reject(c, http.StatusBadRequest, "admin.UpdateOrderStatus", "неверный id")
 		return
 	}
 	var req UpdateStatusRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный формат запроса"})
+		reject(c, http.StatusBadRequest, "admin.UpdateOrderStatus", "неверный формат запроса")
 		return
 	}
 	if !req.Status.IsValid() {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "недопустимый статус"})
+		reject(c, http.StatusBadRequest, "admin.UpdateOrderStatus", "недопустимый статус")
 		return
 	}
-	if err = h.orderService.UpdateStatus(id, req.Status); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	if err = h.orderService.UpdateStatus(c.Request.Context(), id, req.Status); err != nil {
+		orderFailure(c, "admin.UpdateOrderStatus", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "статус обновлён"})

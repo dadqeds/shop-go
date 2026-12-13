@@ -5,7 +5,6 @@ import "time"
 type OrderStatus string
 
 const (
-	StatusPending   OrderStatus = "pending"
 	StatusPaid      OrderStatus = "paid"
 	StatusShipped   OrderStatus = "shipped"
 	StatusCancelled OrderStatus = "cancelled"
@@ -13,19 +12,20 @@ const (
 
 func (s OrderStatus) IsValid() bool {
 	switch s {
-	case StatusPending, StatusPaid, StatusShipped, StatusCancelled:
+	case StatusPaid, StatusShipped, StatusCancelled:
 		return true
 	}
 	return false
 }
 
 type Order struct {
-	ID          int64       `json:"id"`
-	UserID      int64       `json:"user_id"`
-	Status      OrderStatus `json:"status"`
-	TotalAmount float64     `json:"total_amount"`
-	CreatedAt   time.Time   `json:"created_at"`
-	Items       []OrderItem `json:"items,omitempty"`
+	ID            int64       `json:"id"`
+	UserID        int64       `json:"user_id"`
+	Status        OrderStatus `json:"status"`
+	PaymentMethod string      `json:"payment_method"`
+	TotalAmount   float64     `json:"total_amount"`
+	CreatedAt     time.Time   `json:"created_at"`
+	Items         []OrderItem `json:"items,omitempty"`
 }
 
 type OrderItem struct {

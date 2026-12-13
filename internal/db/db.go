@@ -1,52 +1,79 @@
 package db
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
+	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-func New() *sql.DB {
-	path := os.Getenv("DB_PATH")
-	if path == "" {
-		path = "shop.db"
+func New(dsn string) (*sql.DB, error) {
+	if dsn == "" {
+		return nil, fmt.Errorf("DATABASE_URL не задан")
 	}
-
-	db, err := sql.Open("sqlite3", path+"?_foreign_keys=on&_loc=UTC")
+	database, err := sql.Open("pgx", dsn)
 	if err != nil {
-		slog.Error("не удалось открыть БД", "error", err)
-		os.Exit(1)
+		return nil, err
 	}
-	if err := db.Ping(); err != nil {
-		slog.Error("не удалось подключиться к БД", "error", err)
-		os.Exit(1)
+	database.SetMaxOpenConns(20)
+	database.SetMaxIdleConns(5)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := database.PingContext(ctx); err != nil {
+		database.Close()
+		return nil, fmt.Errorf("postgres ping: %w", err)
 	}
-	if err := migrate(db); err != nil {
-		slog.Error("не удалось применить миграции", "error", err)
-		os.Exit(1)
+	if err := Migrate(ctx, database, "migrations"); err != nil {
+		database.Close()
+		return nil, err
 	}
-	return db
+	return database, nil
 }
 
-func migrate(db *sql.DB) error {
-	files, err := filepath.Glob("migrations/*.sql")
+func Migrate(ctx context.Context, database *sql.DB, dir string) error {
+	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
 	if err != nil {
 		return err
 	}
-	sort.Strings(files)
-	for _, f := range files {
-		content, err := os.ReadFile(f)
+	if len(files) == 0 {
+		return fmt.Errorf("миграции не найдены в %s", dir)
+	}
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(48637299)`); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)`); err != nil {
+		return err
+	}
+	for _, file := range files {
+		name := filepath.Base(file)
+		var applied bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name = $1)`, name).Scan(&applied); err != nil {
+			return err
+		}
+		if applied {
+			continue
+		}
+		content, err := os.ReadFile(file)
 		if err != nil {
 			return err
 		}
-		if _, err := db.Exec(string(content)); err != nil {
+		if _, err := tx.ExecContext(ctx, string(content)); err != nil {
+			return fmt.Errorf("migration %s: %w", name, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations VALUES ($1)`, name); err != nil {
 			return err
 		}
-		slog.Info("миграция применена", "file", f)
+		slog.Debug("миграция выполнена", "file", name)
 	}
-	return nil
+	return tx.Commit()
 }

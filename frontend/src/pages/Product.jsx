@@ -1,234 +1,90 @@
-import { useEffect, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
-import { productsAPI, cartAPI } from "../api";
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { productsAPI, cartAPI } from '../api'
+import { SIZES } from '../constants'
+import ProductPhoto from '../components/ProductPhoto'
 
-const ALL_SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
+const currency = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 2, minimumFractionDigits: 0 })
 
 export default function Product() {
-  const { id } = useParams();
-  const navigate = useNavigate();
-  const [product, setProduct] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedSize, setSelectedSize] = useState(null);
-  const [qty, setQty] = useState(1);
-  const [adding, setAdding] = useState(false);
-  const [added, setAdded] = useState(false);
-  const [error, setError] = useState("");
+  const { id } = useParams()
+  return <ProductDetails key={id} id={id} />
+}
+
+function ProductDetails({ id }) {
+  const [product, setProduct] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [selectedSize, setSelectedSize] = useState(null)
+  const [qty, setQty] = useState(1)
+  const [adding, setAdding] = useState(false)
+  const [added, setAdded] = useState(false)
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    productsAPI
-      .getByID(id)
-      .then((r) => setProduct(r.data))
-      .finally(() => setLoading(false));
-  }, [id]);
+    let current = true
+    productsAPI.getByID(id)
+      .then(({ data }) => { if (current) setProduct(data) })
+      .catch(error => { if (current) setLoadError(error.response?.status === 404 ? 'Товар не найден' : 'Не удалось загрузить товар') })
+      .finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
+  }, [id])
 
   const addToCart = async () => {
-    if (!selectedSize) {
-      setError("Выберите размер");
-      return;
-    }
-    setError("");
-    setAdding(true);
+    if (!selectedSize) { setError('Выберите размер'); return }
+    setError('')
+    setAdding(true)
     try {
-      await cartAPI.add({ product_id: Number(id), quantity: qty, size: selectedSize });
-      const prev = parseInt(localStorage.getItem("cartCount") || "0");
-      localStorage.setItem("cartCount", prev + qty);
-      window.dispatchEvent(new Event("cartChanged"));
-      setAdded(true);
-    } catch (e) {
-      setError(e.response?.data?.error || "Ошибка");
+      await cartAPI.add({ product_id: Number(id), quantity: qty, size: selectedSize })
+      setAdded(true)
+      cartAPI.get().then(({ data }) => {
+        localStorage.setItem('cartCount', (data || []).length)
+        window.dispatchEvent(new Event('cartChanged'))
+      }).catch(() => {})
+    } catch (error) {
+      setError(error.response?.data?.error || 'Не удалось добавить товар в корзину')
     } finally {
-      setAdding(false);
+      setAdding(false)
     }
-  };
-
-  if (loading)
-    return (
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "60vh" }}>
-        <span style={{ fontSize: 11, letterSpacing: ".14em", textTransform: "uppercase", color: "var(--text-muted)" }}>
-          Загрузка...
-        </span>
-      </div>
-    );
-
-  if (!product)
-    return (
-      <div style={{ textAlign: "center", padding: "6rem", color: "var(--text-muted)" }}>
-        <div style={{ fontSize: 11, letterSpacing: ".14em", textTransform: "uppercase" }}>
-          Товар не найден
-        </div>
-      </div>
-    );
-
-  const availableSizes = product.size
-    ? product.size.split(",").filter(Boolean)
-    : ALL_SIZES;
+  }
 
   return (
-    <div style={{ padding: "2.5rem", display: "flex", flexDirection: "column", alignItems: "center" }}>
-      <button
-        onClick={() => navigate(-1)}
-        style={{
-          background: "none", border: "none", alignSelf: "flex-start",
-          fontSize: 11, letterSpacing: ".1em", textTransform: "uppercase",
-          color: "var(--text-muted)", marginBottom: "2.5rem",
-          display: "flex", alignItems: "center", gap: 8,
-        }}
-      >
-        ← Назад
-      </button>
-
-      <div style={{ position: "relative", marginBottom: "2rem" }}>
-        <div style={{
-          position: "absolute", left: -60, top: "40%",
-          width: 100, height: 100, borderRadius: "50%",
-          background: "var(--accent)", opacity: 0.08, filter: "blur(28px)", pointerEvents: "none",
-        }} />
-        <div style={{
-          position: "absolute", right: -60, top: "40%",
-          width: 100, height: 100, borderRadius: "50%",
-          background: "var(--accent)", opacity: 0.08, filter: "blur(28px)", pointerEvents: "none",
-        }} />
-        <div style={{
-          width: 320, height: 360, background: "var(--bg-secondary)",
-          display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden",
-        }}>
-          {product.image_url ? (
-            <img src={product.image_url} alt={product.name}
-              style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-          ) : (
-            <span style={{ fontSize: 80, color: "var(--border)" }}>◻</span>
-          )}
-        </div>
-      </div>
-
-      <div style={{
-        fontSize: 14, fontWeight: 500, letterSpacing: ".16em",
-        textTransform: "uppercase", color: "var(--text)",
-        marginBottom: 14, textAlign: "center",
-      }}>
-        {product.name}
-      </div>
-
-      {product.description && (
-        <div style={{
-          fontSize: 10, letterSpacing: ".1em", textTransform: "uppercase",
-          color: "var(--text-muted)", textAlign: "center",
-          lineHeight: 2.2, marginBottom: "1.5rem", maxWidth: 320,
-        }}>
-          {product.description.split("\n").map((line, i) => (
-            <div key={i}>— {line}</div>
-          ))}
-        </div>
-      )}
-
-      {product.stock > 0 ? (
-        <>
-          <div style={{
-            fontSize: 10, letterSpacing: ".1em", textTransform: "uppercase",
-            color: "var(--text-muted)", marginBottom: 10,
-          }}>
-            Выберите размер
-          </div>
-          {/* Quantity */}
-          <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: "1.25rem" }}>
-            <button
-              onClick={() => setQty(q => Math.max(1, q - 1))}
-              style={{ background: "none", border: "0.5px solid var(--border)", width: 32, height: 32, fontSize: 16, color: "var(--text)", cursor: "pointer" }}
-            >−</button>
-            <span style={{ fontSize: 13, fontWeight: 500, letterSpacing: ".04em", color: "var(--text)", minWidth: 20, textAlign: "center" }}>{qty}</span>
-            <button
-              onClick={() => setQty(q => Math.min(product.stock, q + 1))}
-              style={{ background: "none", border: "0.5px solid var(--border)", width: 32, height: 32, fontSize: 16, color: "var(--text)", cursor: "pointer" }}
-            >+</button>
-          </div>
-
-          <div style={{
-            display: "flex", gap: 6, marginBottom: "1.5rem",
-            flexWrap: "wrap", justifyContent: "center",
-          }}>
-            {availableSizes.map((sz) => (
-              <button
-                key={sz}
-                onClick={() => setSelectedSize(sz)}
-                style={{
-                  width: 40, height: 40,
-                  border: selectedSize === sz ? "1px solid var(--text)" : "0.5px solid var(--border)",
-                  background: selectedSize === sz ? "var(--text)" : "transparent",
-                  color: selectedSize === sz ? "var(--bg)" : "var(--text)",
-                  fontSize: 10, letterSpacing: ".06em", textTransform: "uppercase",
-                  transition: "all .15s", cursor: "pointer",
-                }}
-              >
-                {sz}
-              </button>
-            ))}
-          </div>
-
-          {error && (
-            <div style={{ fontSize: 11, color: "var(--accent)", letterSpacing: ".06em", marginBottom: "1rem" }}>
-              {error}
-            </div>
-          )}
-
-          {added ? (
-            <div style={{ textAlign: "center" }}>
-              <div style={{ fontSize: 11, letterSpacing: ".1em", textTransform: "uppercase", color: "var(--text)", marginBottom: "1rem" }}>
-                Добавлено в корзину
-              </div>
-              <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
-                <button onClick={() => navigate("/cart")} style={{
-                  background: "var(--text)", color: "var(--bg)", border: "none",
-                  padding: "10px 20px", fontSize: 10, letterSpacing: ".12em",
-                  textTransform: "uppercase", cursor: "pointer",
-                }}>
-                  Корзина
-                </button>
-                <button onClick={() => { setAdded(false); setQty(1); }} style={{
-                  background: "none", border: "0.5px solid var(--border)",
-                  padding: "10px 20px", fontSize: 10, letterSpacing: ".12em",
-                  textTransform: "uppercase", color: "var(--text)", cursor: "pointer",
-                }}>
-                  Продолжить
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button
-              onClick={addToCart}
-              disabled={adding}
-              style={{
-                background: "var(--text)", color: "var(--bg)", border: "none",
-                padding: "14px 0", fontSize: 10, fontWeight: 500,
-                letterSpacing: ".16em", textTransform: "uppercase",
-                width: 320, opacity: adding ? 0.6 : 1,
-                transition: "background .15s", cursor: "pointer",
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = "var(--accent)")}
-              onMouseLeave={(e) => (e.currentTarget.style.background = "var(--text)")}
-            >
-              {adding ? "..." : `В корзину — ${Number(product.price * qty).toLocaleString("ru-RU")} ₽`}
-            </button>
-          )}
-        </>
+    <main className="store-shell store-product">
+      <Link to="/" className="store-link">← Каталог</Link>
+      {loading ? <p className="catalog-message" role="status">Загрузка товара…</p> : !product ? (
+        <p className="catalog-message" role="alert">{loadError || 'Товар не найден'}</p>
       ) : (
-        <div style={{
-          fontSize: 11, letterSpacing: ".1em",
-          textTransform: "uppercase", color: "var(--text-muted)",
-        }}>
-          Нет в наличии
+        <div className="store-product__layout">
+          <div className="store-product__photo"><ProductPhoto name={product.name} src={product.image_url} /></div>
+          <div>
+            <h1>{product.name}</h1>
+            <p className="store-product__price">{currency.format(product.price)}</p>
+            {product.description && <p className="store-product__description">{product.description}</p>}
+            {product.stock > 0 ? (
+              <>
+                <fieldset className="store-product__size">
+                  <legend>Размер</legend>
+                  <div>{(product.size ? product.size.split(',').map(size => size.trim()).filter(Boolean) : SIZES).map(size => (
+                    <button type="button" key={size} aria-pressed={selectedSize === size} onClick={() => { setSelectedSize(size); setError('') }}>{size}</button>
+                  ))}</div>
+                </fieldset>
+                <div className="store-product__qty" role="group" aria-label="Количество">
+                  <button type="button" aria-label="Уменьшить количество" disabled={qty <= 1} onClick={() => setQty(value => value - 1)}>−</button>
+                  <span>{qty}</span>
+                  <button type="button" aria-label="Увеличить количество" disabled={qty >= product.stock} onClick={() => setQty(value => value + 1)}>+</button>
+                </div>
+                {error && <p className="store-product__message" role="alert">{error}</p>}
+                {added ? (
+                  <><p className="store-product__message" role="status">Товар в корзине</p><div className="store-product__controls">
+                    <Link to="/cart" className="store-button">Перейти в корзину</Link>
+                    <button type="button" className="store-link" onClick={() => { setAdded(false); setQty(1) }}>Продолжить выбор</button>
+                  </div></>
+                ) : <button type="button" className="store-button" disabled={adding} onClick={addToCart}>{adding ? 'Добавляем…' : `В корзину · ${currency.format(product.price * qty)}`}</button>}
+              </>
+            ) : <p>Нет в наличии</p>}
+          </div>
         </div>
       )}
-
-      <button
-        onClick={() => navigate(-1)}
-        style={{
-          marginTop: "2rem", background: "none", border: "none",
-          fontSize: 18, color: "var(--text-muted)", lineHeight: 1, cursor: "pointer",
-        }}
-      >
-        ×
-      </button>
-    </div>
-  );
+    </main>
+  )
 }

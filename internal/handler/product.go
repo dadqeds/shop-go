@@ -49,7 +49,7 @@ func (h *ProductHandler) GetAll(c *gin.Context) {
 	}
 	products, err := h.productService.GetAll(filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		fail(c, http.StatusInternalServerError, "product.GetAll", err)
 		return
 	}
 	c.JSON(http.StatusOK, products)
@@ -59,16 +59,16 @@ func (h *ProductHandler) GetByID(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		reject(c, http.StatusBadRequest, "product.GetByID", "неверный id")
 		return
 	}
-	product, err := h.productService.GetByID(id)
+	product, err := h.productService.GetByID(c.Request.Context(), id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		fail(c, http.StatusInternalServerError, "product.GetByID", err)
 		return
 	}
 	if product == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "товар не найден"})
+		reject(c, http.StatusNotFound, "product.GetByID", "товар не найден")
 		return
 	}
 	c.JSON(http.StatusOK, product)
@@ -77,7 +77,7 @@ func (h *ProductHandler) GetByID(c *gin.Context) {
 func (h *ProductHandler) Create(c *gin.Context) {
 	var req CreateProductRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный формат запроса"})
+		reject(c, http.StatusBadRequest, "product.Create", "неверный формат запроса")
 		return
 	}
 	product := model.Product{
@@ -86,7 +86,7 @@ func (h *ProductHandler) Create(c *gin.Context) {
 	}
 	p, err := h.productService.Create(product)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		fail(c, http.StatusBadRequest, "product.Create", err)
 		return
 	}
 	c.JSON(http.StatusCreated, p)
@@ -96,29 +96,29 @@ func (h *ProductHandler) Update(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		reject(c, http.StatusBadRequest, "product.Update", "неверный id")
 		return
 	}
-	existing, err := h.productService.GetByID(id)
+	existing, err := h.productService.GetByID(c.Request.Context(), id)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		fail(c, http.StatusBadRequest, "product.Update", err)
 		return
 	}
 	if existing == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "товар не найден"})
+		reject(c, http.StatusNotFound, "product.Update", "товар не найден")
 		return
 	}
 	var req CreateProductRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный формат запроса"})
+		reject(c, http.StatusBadRequest, "product.Update", "неверный формат запроса")
 		return
 	}
 	p := model.Product{
 		ID: id, Name: req.Name, Description: req.Description, Price: req.Price,
 		ImageURL: req.ImageURL, Category: req.Category, Size: req.Size, Stock: req.Stock,
 	}
-	if err = h.productService.Update(p); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err = h.productService.Update(c.Request.Context(), p); err != nil {
+		fail(c, http.StatusInternalServerError, "product.Update", err)
 		return
 	}
 	c.JSON(http.StatusOK, p)
@@ -128,11 +128,11 @@ func (h *ProductHandler) Delete(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		reject(c, http.StatusBadRequest, "product.Delete", "неверный id")
 		return
 	}
-	if err = h.productService.Delete(id); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	if err = h.productService.Delete(c.Request.Context(), id); err != nil {
+		fail(c, http.StatusBadRequest, "product.Delete", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "товар удалён"})

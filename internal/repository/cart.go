@@ -19,7 +19,7 @@ func (r *CartRepository) GetByUserID(userID int64) ([]model.CartItem, error) {
 		       p.name, p.price, COALESCE(p.image_url, ''), p.stock
 		FROM cart_items ci
 		JOIN products p ON p.id = ci.product_id
-		WHERE ci.user_id = ?
+		WHERE ci.user_id = $1 AND p.deleted_at IS NULL
 		ORDER BY ci.created_at DESC
 	`, userID)
 	if err != nil {
@@ -38,32 +38,27 @@ func (r *CartRepository) GetByUserID(userID int64) ([]model.CartItem, error) {
 		}
 		items = append(items, item)
 	}
-	return items, nil
+	return items, rows.Err()
 }
 
 func (r *CartRepository) Upsert(userID, productID int64, quantity int, size string) error {
 	_, err := r.db.Exec(`
 		INSERT INTO cart_items(user_id, product_id, quantity, size)
-		VALUES(?, ?, ?, ?)
-		ON CONFLICT(user_id, product_id, size) DO UPDATE SET quantity = quantity + excluded.quantity
+		VALUES($1, $2, $3, $4)
+		ON CONFLICT(user_id, product_id, size) DO UPDATE SET quantity = cart_items.quantity + excluded.quantity
 	`, userID, productID, quantity, size)
 	return err
 }
 
 func (r *CartRepository) UpdateQuantity(id, userID int64, quantity int) error {
 	_, err := r.db.Exec(
-		`UPDATE cart_items SET quantity = ? WHERE id = ? AND user_id = ?`,
+		`UPDATE cart_items SET quantity = $1 WHERE id = $2 AND user_id = $3`,
 		quantity, id, userID,
 	)
 	return err
 }
 
 func (r *CartRepository) Delete(id, userID int64) error {
-	_, err := r.db.Exec(`DELETE FROM cart_items WHERE id = ? AND user_id = ?`, id, userID)
-	return err
-}
-
-func (r *CartRepository) Clear(userID int64) error {
-	_, err := r.db.Exec(`DELETE FROM cart_items WHERE user_id = ?`, userID)
+	_, err := r.db.Exec(`DELETE FROM cart_items WHERE id = $1 AND user_id = $2`, id, userID)
 	return err
 }

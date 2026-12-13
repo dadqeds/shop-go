@@ -1,36 +1,51 @@
 package repository
 
 import (
+	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"os"
-	"path/filepath"
-	"sort"
 	"testing"
 
-	_ "github.com/mattn/go-sqlite3"
+	"shop/internal/db"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 func newTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:?_foreign_keys=on&_loc=UTC")
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set TEST_DATABASE_URL to run PostgreSQL repository tests")
+	}
+	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.SetMaxOpenConns(1)
-	files, err := filepath.Glob("../../migrations/*.sql")
-	if err != nil {
+	admin := stdlib.OpenDB(*config)
+	t.Cleanup(func() { admin.Close() })
+	schema := "test_" + hex.EncodeToString(randBytes())
+	if _, err := admin.Exec(`CREATE SCHEMA ` + schema); err != nil {
 		t.Fatal(err)
 	}
-	sort.Strings(files)
-	for _, f := range files {
-		content, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
+	t.Cleanup(func() {
+		if _, err := admin.Exec(`DROP SCHEMA ` + schema + ` CASCADE`); err != nil {
+			t.Error(err)
 		}
-		if _, err := db.Exec(string(content)); err != nil {
-			t.Fatalf("migration %s: %v", f, err)
-		}
+	})
+	config.RuntimeParams["search_path"] = schema
+	database := stdlib.OpenDB(*config)
+	t.Cleanup(func() { database.Close() })
+	if err := db.Migrate(context.Background(), database, "../../migrations"); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
-	return db
+	return database
+}
+
+func randBytes() []byte {
+	var data [12]byte
+	rand.Read(data[:])
+	return data[:]
 }

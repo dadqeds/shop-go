@@ -27,7 +27,7 @@ export default function Login() {
           const user = await meRes.json()
           localStorage.setItem('user', JSON.stringify(user))
         } else {
-          localStorage.setItem('user', JSON.stringify({ role: payload.role, balance: 0 }))
+          localStorage.setItem('user', JSON.stringify({ role: payload.role }))
         }
         navigate('/')
       } else {

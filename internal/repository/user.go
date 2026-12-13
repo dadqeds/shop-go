@@ -14,22 +14,20 @@ func NewUserRepository(db *sql.DB) *UserRepository {
 }
 
 func (r *UserRepository) Create(user model.User) (int64, error) {
-	result, err := r.db.Exec(
+	var id int64
+	err := r.db.QueryRow(
 		`INSERT INTO users (email, password_hash, name, role, balance)
-		 VALUES (?, ?, ?, ?, ?)`,
+		 VALUES ($1, $2, $3, $4, $5) RETURNING id`,
 		user.Email, user.PasswordHash, user.Name, user.Role, user.Balance,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.LastInsertId()
+	).Scan(&id)
+	return id, err
 }
 
 func (r *UserRepository) GetByEmail(email string) (*model.User, error) {
 	user := &model.User{}
 	err := r.db.QueryRow(
 		`SELECT id, email, password_hash, name, role, balance, created_at
-		 FROM users WHERE email = ?`, email,
+		 FROM users WHERE email = $1`, email,
 	).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Name, &user.Role, &user.Balance, &user.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -44,7 +42,7 @@ func (r *UserRepository) GetByID(id int64) (*model.User, error) {
 	user := &model.User{}
 	err := r.db.QueryRow(
 		`SELECT id, email, password_hash, name, role, balance, created_at
-		 FROM users WHERE id = ?`, id,
+		 FROM users WHERE id = $1`, id,
 	).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Name, &user.Role, &user.Balance, &user.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -57,7 +55,7 @@ func (r *UserRepository) GetByID(id int64) (*model.User, error) {
 
 func (r *UserRepository) GetAll(limit, offset int) ([]model.User, error) {
 	rows, err := r.db.Query(
-		`SELECT id, email, name, role, balance, created_at FROM users LIMIT ? OFFSET ?`,
+		`SELECT id, email, name, role, balance, created_at FROM users LIMIT $1 OFFSET $2`,
 		limit, offset,
 	)
 	if err != nil {
@@ -78,14 +76,14 @@ func (r *UserRepository) GetAll(limit, offset int) ([]model.User, error) {
 
 func (r *UserRepository) AddBalance(id int64, amount float64) error {
 	_, err := r.db.Exec(
-		`UPDATE users SET balance = balance + ? WHERE id = ?`, amount, id,
+		`UPDATE users SET balance = balance + $1 WHERE id = $2`, amount, id,
 	)
 	return err
 }
 
 func (r *UserRepository) UpdateProfile(id int64, name, passwordHash string) error {
 	_, err := r.db.Exec(
-		`UPDATE users SET name = ?, password_hash = ? WHERE id = ?`,
+		`UPDATE users SET name = $1, password_hash = $2 WHERE id = $3`,
 		name, passwordHash, id,
 	)
 	return err

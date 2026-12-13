@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"gopkg.in/natefinch/lumberjack.v2"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"shop/internal/cache"
 	"shop/internal/db"
 	"shop/internal/handler"
 	"shop/internal/middleware"
@@ -18,7 +22,17 @@ import (
 )
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	logPath := os.Getenv("LOG_FILE")
+	if logPath == "" {
+		logPath = "logs/shop.jsonl"
+	}
+	if err := os.MkdirAll(filepath.Dir(logPath), 0700); err != nil {
+		slog.Error("не удалось создать каталог логов", "error", err)
+		os.Exit(1)
+	}
+	logFile := &lumberjack.Logger{Filename: logPath, MaxSize: 10, MaxAge: 14, MaxBackups: 0, Compress: true}
+	defer logFile.Close()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(io.MultiWriter(os.Stdout, logFile), nil)))
 
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
@@ -26,7 +40,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	database := db.New()
+	database, err := db.New(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		slog.Error("postgres не запущен", "error", middleware.SafeError(err))
+		os.Exit(1)
+	}
+	defer database.Close()
+	productCache, err := cache.NewProducts(os.Getenv("REDIS_URL"))
+	if err != nil {
+		slog.Error("неверный REDIS_URL")
+		os.Exit(1)
+	}
+	defer productCache.Close()
 
 	userRepo := repository.NewUserRepository(database)
 	productRepo := repository.NewProductRepository(database)
@@ -35,10 +60,10 @@ func main() {
 	cartRepo := repository.NewCartRepository(database)
 
 	authService := service.NewAuthService(userRepo, tokenRepo, jwtSecret)
-	productService := service.NewProductService(productRepo)
+	productService := service.NewProductService(productRepo, productCache)
 	userService := service.NewUserService(userRepo)
-	orderService := service.NewOrderService(orderRepo)
-	cartService := service.NewCartService(cartRepo, orderRepo)
+	orderService := service.NewOrderService(orderRepo, productCache)
+	cartService := service.NewCartService(cartRepo, orderRepo, productCache)
 
 	authHandler := handler.NewAuthHandler(authService)
 	productHandler := handler.NewProductHandler(productService)
@@ -49,8 +74,8 @@ func main() {
 
 	r := gin.New()
 	r.Use(middleware.LoggerMiddleware())
+	r.Use(middleware.Recovery())
 	r.Use(middleware.CORSMiddleware())
-	r.Use(gin.Recovery())
 
 	r.POST("/api/auth/register", middleware.RateLimitMiddleware(), authHandler.Register)
 	r.POST("/api/auth/login", middleware.RateLimitMiddleware(), authHandler.Login)
@@ -59,7 +84,7 @@ func main() {
 	r.GET("/api/products/:id", productHandler.GetByID)
 
 	auth := r.Group("/api")
-	auth.Use(middleware.AuthMiddleware(jwtSecret))
+	auth.Use(middleware.AuthMiddleware(jwtSecret, userService.GetByID))
 	auth.POST("/orders", orderHandler.Create)
 	auth.GET("/orders", orderHandler.GetMyOrders)
 	auth.GET("/orders/:id", orderHandler.GetByID)
@@ -73,16 +98,19 @@ func main() {
 	auth.PUT("/me", userHandler.UpdateMe)
 
 	admin := r.Group("/api/admin")
-	admin.Use(middleware.AuthMiddleware(jwtSecret), middleware.AdminMiddleware())
+	admin.Use(middleware.AuthMiddleware(jwtSecret, userService.GetByID), middleware.AdminMiddleware())
 	admin.GET("/users", adminHandler.GetUsers)
-	admin.POST("/users/:id/balance", adminHandler.AddBalance)
 	admin.GET("/orders", adminHandler.GetOrders)
 	admin.PUT("/orders/:id/status", adminHandler.UpdateOrderStatus)
 	admin.POST("/products", productHandler.Create)
 	admin.PUT("/products/:id", productHandler.Update)
 	admin.DELETE("/products/:id", productHandler.Delete)
 
-	srv := &http.Server{Addr: ":8080", Handler: r}
+	addr := os.Getenv("HTTP_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	srv := &http.Server{Addr: addr, Handler: r, ReadHeaderTimeout: 5 * time.Second}
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -90,12 +118,15 @@ func main() {
 			os.Exit(1)
 		}
 	}()
-	slog.Info("сервер запущен", "addr", ":8080")
+	slog.Info("сервер запущен", "addr", addr)
 
 	go func() {
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for range ticker.C {
+			if err := logFile.Rotate(); err != nil {
+				slog.Error("ротация логов", "error", err)
+			}
 			if err := tokenRepo.DeleteExpired(); err != nil {
 				slog.Error("очистка токенов", "error", err)
 			}

@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"fmt"
+	"shop/internal/cache"
 	"shop/internal/model"
 	"shop/internal/repository"
 	"time"
@@ -9,18 +11,19 @@ import (
 
 type ProductService struct {
 	productRepo *repository.ProductRepository
+	cache       *cache.Products
 }
 
-func NewProductService(productRepo *repository.ProductRepository) *ProductService {
-	return &ProductService{productRepo: productRepo}
+func NewProductService(productRepo *repository.ProductRepository, productCache *cache.Products) *ProductService {
+	return &ProductService{productRepo: productRepo, cache: productCache}
 }
 
 func (s *ProductService) GetAll(filter model.ProductFilter) ([]model.Product, error) {
 	return s.productRepo.GetAll(filter)
 }
 
-func (s *ProductService) GetByID(id int64) (*model.Product, error) {
-	return s.productRepo.GetByID(id)
+func (s *ProductService) GetByID(ctx context.Context, id int64) (*model.Product, error) {
+	return s.cache.Get(ctx, id, func() (*model.Product, error) { return s.productRepo.GetByID(id) })
 }
 
 func (s *ProductService) Create(product model.Product) (*model.Product, error) {
@@ -42,7 +45,7 @@ func (s *ProductService) Create(product model.Product) (*model.Product, error) {
 	return &product, nil
 }
 
-func (s *ProductService) Update(product model.Product) error {
+func (s *ProductService) Update(ctx context.Context, product model.Product) error {
 	if product.Name == "" {
 		return fmt.Errorf("название не может быть пустым")
 	}
@@ -52,9 +55,17 @@ func (s *ProductService) Update(product model.Product) error {
 	if product.Stock < 0 {
 		return fmt.Errorf("количество не может быть отрицательным")
 	}
-	return s.productRepo.Update(product)
+	if err := s.productRepo.Update(product); err != nil {
+		return err
+	}
+	s.cache.Invalidate(context.WithoutCancel(ctx), product.ID)
+	return nil
 }
 
-func (s *ProductService) Delete(id int64) error {
-	return s.productRepo.Delete(id)
+func (s *ProductService) Delete(ctx context.Context, id int64) error {
+	if err := s.productRepo.Delete(id); err != nil {
+		return err
+	}
+	s.cache.Invalidate(context.WithoutCancel(ctx), id)
+	return nil
 }

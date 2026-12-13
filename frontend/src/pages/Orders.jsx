@@ -1,155 +1,104 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { ordersAPI, productsAPI } from '../api'
 
-const STATUS_LABEL = { pending: 'В обработке', paid: 'Оплачен', shipped: 'Отправлен', cancelled: 'Отменён' }
-const STATUS_COLOR = { pending: 'var(--text-muted)', paid: '#7F77DD', shipped: '#1D9E75', cancelled: '#E24B4A' }
-const STATUS_BG    = { pending: 'transparent', paid: '#EEEDFE', shipped: '#E1F5EE', cancelled: '#FCEBEB' }
-
-const TABS = [
-  { label: 'Все', value: '' },
-  { label: 'В обработке', value: 'pending' },
-  { label: 'Оплачен', value: 'paid' },
-  { label: 'Отправлен', value: 'shipped' },
-  { label: 'Отменён', value: 'cancelled' },
-]
+const STATUS = { paid: 'Оплачен', shipped: 'Отправлен', cancelled: 'Отменён' }
+const currency = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', minimumFractionDigits: 0 })
+const orderDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
 
 export default function Orders() {
   const [orders, setOrders] = useState([])
-  const [productMap, setProductMap] = useState({})
+  const [products, setProducts] = useState({})
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [cancelling, setCancelling] = useState(null)
+  const [cancelError, setCancelError] = useState(null)
   const [statusFilter, setStatusFilter] = useState('')
+  const [revision, setRevision] = useState(0)
 
   useEffect(() => {
-    setLoading(true)
-    const params = statusFilter ? { status: statusFilter } : {}
-    Promise.all([
-      ordersAPI.getAll(params).then(r => setOrders(r.data || [])),
-      productMap && Object.keys(productMap).length
-        ? Promise.resolve()
-        : productsAPI.getAll({ limit: 100 }).then(r => {
-            const map = {}
-            ;(r.data || []).forEach(p => { map[p.id] = p.name })
-            setProductMap(map)
-          }),
-    ]).catch(() => {}).finally(() => setLoading(false))
-  }, [statusFilter])
+    let current = true
+    productsAPI.getAll({ limit: 100 }).then(({ data }) => {
+      if (current) setProducts(Object.fromEntries((data || []).map(product => [product.id, product])))
+    }).catch(() => {})
+    return () => { current = false }
+  }, [])
 
-  const cancel = async (id) => {
-    if (!confirm('Отменить заказ? Средства вернутся на баланс.')) return
+  useEffect(() => {
+    let current = true
+    setLoading(true)
+    setLoadError('')
+    ordersAPI.getAll(statusFilter ? { status: statusFilter } : {}).then(({ data }) => {
+      if (current) setOrders(data || [])
+    }).catch(() => {
+      if (current) setLoadError('Не удалось загрузить заказы')
+    }).finally(() => {
+      if (current) setLoading(false)
+    })
+    return () => { current = false }
+  }, [statusFilter, revision])
+
+  const cancel = async id => {
+    if (!window.confirm('Отменить заказ?')) return
     setCancelling(id)
+    setCancelError(null)
     try {
       await ordersAPI.cancel(id)
-      setOrders(prev => prev.map(o => o.id === id ? { ...o, status: 'cancelled' } : o))
-      const user = JSON.parse(localStorage.getItem('user') || '{}')
-      const order = orders.find(o => o.id === id)
-      if (order) {
-        user.balance = (user.balance || 0) + order.total_amount
-        localStorage.setItem('user', JSON.stringify(user))
-      }
-    } catch (e) {
-      alert(e.response?.data?.error || 'Ошибка при отмене')
+      setRevision(value => value + 1)
+    } catch (error) {
+      setCancelError({ id, text: error.response?.data?.error || 'Не удалось отменить заказ' })
     } finally {
       setCancelling(null)
     }
   }
 
-  if (loading) return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
-      <span style={{ fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>Загрузка...</span>
-    </div>
-  )
-
   return (
-    <div style={{ padding: '3rem 2.5rem 4rem', maxWidth: 720, margin: '0 auto' }}>
-      <div style={{ fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '1.5rem' }}>
-        Мои заказы
-      </div>
-
-      {/* Status tabs */}
-      <div style={{ display: 'flex', gap: '1.5rem', marginBottom: '2rem', borderBottom: '0.5px solid var(--border)', paddingBottom: '0' }}>
-        {TABS.map(tab => (
-          <button key={tab.value} onClick={() => setStatusFilter(tab.value)} style={{
-            background: 'none', border: 'none', padding: '0 0 10px',
-            fontSize: 10, letterSpacing: '.1em', textTransform: 'uppercase', cursor: 'pointer',
-            color: statusFilter === tab.value ? 'var(--text)' : 'var(--text-muted)',
-            fontWeight: statusFilter === tab.value ? 500 : 400,
-            borderBottom: statusFilter === tab.value ? '1px solid var(--text)' : '1px solid transparent',
-            marginBottom: -1,
-          }}>{tab.label}</button>
+    <main className="store-shell shop-account shop-orders">
+      <h1 className="shop-account__title">Мои заказы</h1>
+      <div className="catalog-categories shop-orders__filters" role="group" aria-label="Статус заказа">
+        {[['', 'Все заказы'], ...Object.entries(STATUS)].map(([value, name]) => (
+          <button type="button" key={value} aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>{name}</button>
         ))}
       </div>
-
-      {orders.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '6rem 0', color: 'var(--text-muted)' }}>
-          <div style={{ fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase' }}>Заказов пока нет</div>
+      {loading ? <p className="catalog-message" role="status">Загрузка заказов…</p> : loadError ? (
+        <div className="shop-panel shop-account__empty" role="alert">
+          <p>{loadError}</p><button className="store-button" type="button" onClick={() => setRevision(value => value + 1)}>Попробовать снова</button>
+        </div>
+      ) : orders.length === 0 ? (
+        <div className="shop-panel shop-account__empty" role="status">
+          <p>{statusFilter ? 'Заказов в этом статусе нет' : 'У вас пока нет заказов'}</p>
+          {statusFilter ? <button className="store-button" type="button" onClick={() => setStatusFilter('')}>Все заказы</button> : <Link to="/" className="store-button">Перейти в каталог</Link>}
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column' }}>
-          {orders.map((o, i) => (
-            <div key={o.id} style={{ padding: '18px 0', borderBottom: i < orders.length - 1 ? '0.5px solid var(--border)' : 'none' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '40px 1fr auto auto', alignItems: 'center', gap: '1.5rem' }}>
-                <div style={{ fontSize: 20, fontWeight: 500, color: 'var(--text-faint)', letterSpacing: '-.02em' }}>{o.id}</div>
-
+        <div className="shop-orders__list">
+          {orders.map(order => (
+            <article key={order.id} className="shop-panel shop-order" aria-labelledby={`order-title-${order.id}`}>
+              <header className="shop-order__header">
                 <div>
-                  <div style={{ fontSize: 11, fontWeight: 500, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--text)', marginBottom: 4 }}>
-                    Заказ #{o.id}
-                  </div>
-                  <div style={{ fontSize: 10, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
-                    {new Date(o.created_at || Date.now()).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}
-                  </div>
+                  <h2 id={`order-title-${order.id}`}>Заказ № {order.id}</h2>
+                  {order.created_at && <time dateTime={order.created_at}>{orderDate.format(new Date(order.created_at))}</time>}
                 </div>
-
-                <span style={{
-                  fontSize: 9, letterSpacing: '.1em', textTransform: 'uppercase', padding: '4px 10px',
-                  border: `0.5px solid ${STATUS_COLOR[o.status] || 'var(--border)'}`,
-                  color: STATUS_COLOR[o.status] || 'var(--text-muted)',
-                  background: STATUS_BG[o.status] || 'transparent', whiteSpace: 'nowrap',
-                }}>
-                  {STATUS_LABEL[o.status] || o.status}
-                </span>
-
-                <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text)', letterSpacing: '.04em', whiteSpace: 'nowrap' }}>
-                  {Number(o.total_amount).toLocaleString('ru-RU')} ₽
-                </div>
-              </div>
-
-              {o.items && o.items.length > 0 && (
-                <div style={{ marginTop: 10, marginLeft: 56, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {o.items.map(item => (
-                    <div key={item.id} style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                      <span style={{ fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text)' }}>
-                        {productMap[item.product_id] || `Товар #${item.product_id}`}
-                      </span>
-                      <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>× {item.quantity}</span>
-                      <span style={{ fontSize: 10, color: 'var(--text-faint)', letterSpacing: '.04em' }}>
-                        {Number(item.price_at_purchase).toLocaleString('ru-RU')} ₽/шт
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {o.status === 'pending' && (
-                <div style={{ marginTop: 12, marginLeft: 56 }}>
-                  <button
-                    onClick={() => cancel(o.id)}
-                    disabled={cancelling === o.id}
-                    style={{
-                      background: 'none', border: '0.5px solid #E24B4A',
-                      padding: '5px 14px', fontSize: 9, letterSpacing: '.1em',
-                      textTransform: 'uppercase', color: '#E24B4A', cursor: 'pointer',
-                      opacity: cancelling === o.id ? 0.5 : 1,
-                    }}
-                  >
-                    {cancelling === o.id ? '...' : 'Отменить'}
-                  </button>
-                </div>
-              )}
-            </div>
+                <span className="shop-order__status" data-status={order.status}>{STATUS[order.status] || order.status}</span>
+              </header>
+              {!!order.items?.length && <ul className="shop-order__items">
+                {order.items.map(item => (
+                  <li key={item.id}>
+                    {products[item.product_id] ? <Link to={`/product/${item.product_id}`}>{products[item.product_id].name}</Link> : <span>Товар № {item.product_id}</span>}
+                    <span>{item.quantity} шт. × {currency.format(item.price_at_purchase)}</span>
+                  </li>
+                ))}
+              </ul>}
+              <footer className="shop-order__footer">
+                <div><p>{order.payment_method === 'demo' ? 'Демооплата' : 'Сумма заказа'}</p><strong>{currency.format(order.total_amount)}</strong></div>
+                {order.status === 'paid' && <button className="store-button store-button--outline" type="button" onClick={() => cancel(order.id)} disabled={cancelling !== null}>
+                  {cancelling === order.id ? 'Отменяем…' : 'Отменить заказ'}
+                </button>}
+              </footer>
+              {cancelError?.id === order.id && <p className="shop-feedback" role="alert">{cancelError.text}</p>}
+            </article>
           ))}
         </div>
       )}
-    </div>
+    </main>
   )
 }

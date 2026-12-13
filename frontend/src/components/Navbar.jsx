@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { cartAPI } from "../api";
 
 export default function Navbar({ theme, toggleTheme }) {
@@ -46,164 +46,30 @@ export default function Navbar({ theme, toggleTheme }) {
     navigate("/login");
   };
 
-  const active = (path) => location.pathname === path;
-  const isAdmin = user?.role === "admin";
+  const links = [
+    ['/', 'Каталог'], ['/orders', 'Заказы'], ['/profile', 'Профиль'], ['/cart', 'Корзина'],
+  ];
+  if (user?.role === 'admin') links.push(['/admin', 'Админка']);
 
   return (
-    <nav
-      style={{
-        background: "var(--bg)",
-        borderBottom: "0.5px solid var(--border)",
-        padding: "0 2.5rem",
-        height: 54,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        position: "sticky",
-        top: 0,
-        zIndex: 100,
-      }}
-    >
-      <Link
-        to="/"
-        style={{
-          fontSize: 13,
-          fontWeight: 500,
-          letterSpacing: ".14em",
-          textTransform: "uppercase",
-          color: "var(--text)",
-        }}
-      >
-        dadqeds<span style={{ color: "var(--accent)" }}>Shop</span>
-      </Link>
-
-      <div style={{ display: "flex", gap: "2.5rem" }}>
-        <Link
-          to="/"
-          style={{
-            fontSize: 11,
-            letterSpacing: ".1em",
-            textTransform: "uppercase",
-            color: active("/") ? "var(--text)" : "var(--text-muted)",
-            fontWeight: active("/") ? 500 : 400,
-          }}
-        >
-          Каталог
-        </Link>
-        <Link
-          to="/orders"
-          style={{
-            fontSize: 11,
-            letterSpacing: ".1em",
-            textTransform: "uppercase",
-            color: active("/orders") ? "var(--text)" : "var(--text-muted)",
-            fontWeight: active("/orders") ? 500 : 400,
-          }}
-        >
-          Заказы
-        </Link>
-        <Link
-          to="/profile"
-          style={{
-            fontSize: 11, letterSpacing: ".1em", textTransform: "uppercase",
-            color: active("/profile") ? "var(--text)" : "var(--text-muted)",
-            fontWeight: active("/profile") ? 500 : 400,
-          }}
-        >
-          Профиль
-        </Link>
-        <Link
-          to="/cart"
-          style={{
-            fontSize: 11, letterSpacing: ".1em", textTransform: "uppercase",
-            color: active("/cart") ? "var(--text)" : "var(--text-muted)",
-            fontWeight: active("/cart") ? 500 : 400,
-            position: "relative",
-          }}
-        >
-          Корзина
-          {cartCount > 0 && (
-            <span style={{
-              position: "absolute", top: -6, right: -10,
-              background: "var(--accent)", color: "var(--bg)",
-              fontSize: 8, fontWeight: 600, letterSpacing: 0,
-              width: 14, height: 14, borderRadius: "50%",
-              display: "flex", alignItems: "center", justifyContent: "center",
-            }}>{cartCount}</span>
-          )}
-        </Link>
-        {isAdmin && (
-          <Link
-            to="/admin"
-            style={{
-              fontSize: 11,
-              letterSpacing: ".1em",
-              textTransform: "uppercase",
-              color: active("/admin") ? "var(--accent)" : "var(--text-muted)",
-              fontWeight: active("/admin") ? 500 : 400,
-            }}
-          >
-            Админка
-          </Link>
-        )}
-      </div>
-
-      <div style={{ display: "flex", gap: "1.25rem", alignItems: "center" }}>
-        {user && (
-          <span
-            style={{
-              fontSize: 11,
-              letterSpacing: ".06em",
-              color: "var(--text-muted)",
-              textTransform: "uppercase",
-            }}
-          >
-            Баланс:{" "}
-            <span style={{ color: "var(--accent)", fontWeight: 500 }}>
-              {Number(user.balance || 0).toLocaleString("ru-RU")} ₽
-            </span>
-          </span>
-        )}
-        <button
-          onClick={toggleTheme}
-          style={{
-            background: "none",
-            border: "none",
-            fontSize: 16,
-            color: "var(--text-muted)",
-            padding: "4px",
-          }}
-        >
-          {theme === "dark" ? "☀" : "☽"}
-        </button>
-        {user ? (
-          <button
-            onClick={logout}
-            style={{
-              background: "none",
-              border: "none",
-              fontSize: 11,
-              letterSpacing: ".1em",
-              textTransform: "uppercase",
-              color: "var(--text-muted)",
-            }}
-          >
-            Выйти
+    <header className="store-header">
+      <div className="store-shell store-header__inner">
+        <Link to="/" className="store-brand">dadqedsShop</Link>
+        <nav className="store-nav" aria-label="Навигация по магазину">
+          {links.map(([path, label]) => (
+            <NavLink key={path} to={path} end>
+              {label}
+              {path === '/cart' && cartCount > 0 && <span className="store-nav__count">{cartCount}</span>}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="store-header__actions">
+          <button type="button" className="store-header__mode" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}>
+            {theme === 'dark' ? '☀' : '◐'}
           </button>
-        ) : (
-          <Link
-            to="/login"
-            style={{
-              fontSize: 11,
-              letterSpacing: ".1em",
-              textTransform: "uppercase",
-              color: "var(--text-muted)",
-            }}
-          >
-            Войти
-          </Link>
-        )}
+          {user ? <button type="button" onClick={logout}>Выйти</button> : <Link to="/login">Войти</Link>}
+        </div>
       </div>
-    </nav>
+    </header>
   );
 }

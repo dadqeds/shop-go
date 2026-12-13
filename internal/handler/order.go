@@ -30,16 +30,16 @@ func (h *OrderHandler) Create(c *gin.Context) {
 	userID := c.MustGet("userID").(int64)
 	var req OrderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный формат запроса"})
+		reject(c, http.StatusBadRequest, "order.Create", "неверный формат запроса")
 		return
 	}
 	items := make([]model.OrderItem, len(req.Items))
 	for i, item := range req.Items {
 		items[i] = model.OrderItem{ProductID: item.ProductID, Quantity: item.Quantity}
 	}
-	order, err := h.orderService.Create(userID, items)
+	order, err := h.orderService.Create(c.Request.Context(), userID, items)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		orderFailure(c, "order.Create", err)
 		return
 	}
 	c.JSON(http.StatusCreated, order)
@@ -49,7 +49,7 @@ func (h *OrderHandler) GetMyOrders(c *gin.Context) {
 	userID := c.MustGet("userID").(int64)
 	status := model.OrderStatus(c.Query("status"))
 	if status != "" && !status.IsValid() {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "недопустимый статус"})
+		reject(c, http.StatusBadRequest, "order.GetMyOrders", "недопустимый статус")
 		return
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
@@ -62,7 +62,7 @@ func (h *OrderHandler) GetMyOrders(c *gin.Context) {
 	}
 	orders, err := h.orderService.GetByUserID(userID, status, limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		fail(c, http.StatusInternalServerError, "order.GetMyOrders", err)
 		return
 	}
 	c.JSON(http.StatusOK, orders)
@@ -74,20 +74,20 @@ func (h *OrderHandler) GetByID(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		reject(c, http.StatusBadRequest, "order.GetByID", "неверный id")
 		return
 	}
 	order, err := h.orderService.GetByID(id)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		fail(c, http.StatusInternalServerError, "order.GetByID", err)
 		return
 	}
 	if order == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "заказ не найден"})
+		reject(c, http.StatusNotFound, "order.GetByID", "заказ не найден")
 		return
 	}
 	if order.UserID != userID && role != model.RoleAdmin {
-		c.JSON(http.StatusForbidden, gin.H{"error": "доступ запрещён"})
+		reject(c, http.StatusForbidden, "order.GetByID", "доступ запрещён")
 		return
 	}
 	c.JSON(http.StatusOK, order)
@@ -98,11 +98,11 @@ func (h *OrderHandler) Cancel(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		reject(c, http.StatusBadRequest, "order.Cancel", "неверный id")
 		return
 	}
-	if err := h.orderService.Cancel(id, userID); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	if err := h.orderService.Cancel(c.Request.Context(), id, userID); err != nil {
+		orderFailure(c, "order.Cancel", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "заказ отменён"})

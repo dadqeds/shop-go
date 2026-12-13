@@ -1,25 +1,25 @@
 import { useEffect, useState } from "react";
 import { adminAPI, productsAPI } from "../api";
+import { CATEGORIES, SIZES } from "../constants";
 
 const tabs = ["Пользователи", "Товары", "Заказы"];
 
-import { CATEGORIES, SIZES } from '../constants'
-
 const STATUS_LABEL = {
-  pending: "В обработке",
   paid: "Оплачен",
   shipped: "Отправлен",
   cancelled: "Отменён",
 };
-const STATUSES = ["pending", "paid", "shipped", "cancelled"];
+const currency = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", minimumFractionDigits: 0 });
 
 export default function Admin() {
   const [tab, setTab] = useState(0);
   const [users, setUsers] = useState([]);
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [balanceInput, setBalanceInput] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [ordersError, setOrdersError] = useState("");
+  const [reload, setReload] = useState(0);
+  const [changingOrder, setChangingOrder] = useState(null);
   const [productForm, setProductForm] = useState({
     name: "",
     description: "",
@@ -49,38 +49,33 @@ export default function Admin() {
   };
 
   useEffect(() => {
+    let current = true;
     setLoading(true);
-    Promise.all([
-      adminAPI.getUsers().then((r) => setUsers(r.data || [])),
-      adminAPI.getOrders().then((r) => setOrders(r.data || [])),
-      productsAPI.getAll().then((r) => setProducts(r.data || [])),
-    ]).finally(() => setLoading(false));
-  }, []);
+    setOrdersError("");
+    Promise.allSettled([adminAPI.getUsers(), productsAPI.getAll(), adminAPI.getOrders()])
+      .then(([userResult, productResult, orderResult]) => {
+        if (!current) return;
+        if (userResult.status === "fulfilled") setUsers(userResult.value.data || []);
+        if (productResult.status === "fulfilled") setProducts(productResult.value.data || []);
+        if (orderResult.status === "fulfilled") setOrders(orderResult.value.data || []);
+        else setOrdersError(orderResult.reason.response?.status === 403
+          ? "Для просмотра заказов нужны права администратора."
+          : "Не удалось загрузить заказы.");
+        setLoading(false);
+      });
+    return () => { current = false; };
+  }, [reload]);
 
-  const addBalance = async (userId) => {
-    const amount = parseFloat(balanceInput[userId]);
-    if (!amount || amount <= 0) return;
+  const shipOrder = async (id) => {
+    setChangingOrder(id);
     try {
-      await adminAPI.addBalance(userId, amount);
-      setUsers((u) =>
-        u.map((x) =>
-          x.id === userId ? { ...x, balance: x.balance + amount } : x,
-        ),
-      );
-      setBalanceInput((b) => ({ ...b, [userId]: "" }));
-      flash("Баланс пополнен");
-    } catch (e) {
-      flash(e.response?.data?.error || "Ошибка при пополнении", true);
-    }
-  };
-
-  const updateStatus = async (orderId, status) => {
-    try {
-      await adminAPI.updateOrderStatus(orderId, status);
-      setOrders((o) => o.map((x) => (x.id === orderId ? { ...x, status } : x)));
-      flash("Статус обновлён");
-    } catch (e) {
-      flash(e.response?.data?.error || "Ошибка при обновлении статуса", true);
+      await adminAPI.updateOrderStatus(id, "shipped");
+      setOrders((previous) => previous.map((order) => order.id === id ? { ...order, status: "shipped" } : order));
+      flash("Заказ отмечен как отправленный");
+    } catch (error) {
+      flash(error.response?.data?.error || "Не удалось обновить статус", true);
+    } finally {
+      setChangingOrder(null);
     }
   };
 
@@ -294,8 +289,6 @@ export default function Admin() {
                       <tr>
                         <th style={thStyle}>Имя</th>
                         <th style={thStyle}>Email</th>
-                        <th style={thStyle}>Баланс</th>
-                        <th style={thStyle}>Пополнить</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -306,45 +299,6 @@ export default function Admin() {
                             style={{ ...tdStyle, color: "var(--text-muted)" }}
                           >
                             {u.email}
-                          </td>
-                          <td
-                            style={{
-                              ...tdStyle,
-                              color: "var(--accent)",
-                              fontWeight: 500,
-                            }}
-                          >
-                            {Number(u.balance).toLocaleString("ru-RU")} ₽
-                          </td>
-                          <td style={tdStyle}>
-                            <div style={{ display: "flex", gap: 6 }}>
-                              <input
-                                type="number"
-                                placeholder="Сумма"
-                                value={balanceInput[u.id] || ""}
-                                onChange={(e) =>
-                                  setBalanceInput((b) => ({
-                                    ...b,
-                                    [u.id]: e.target.value,
-                                  }))
-                                }
-                                style={{ ...inputStyle, width: 100 }}
-                              />
-                              <button
-                                onClick={() => addBalance(u.id)}
-                                style={{
-                                  background: "var(--text)",
-                                  color: "var(--bg)",
-                                  border: "none",
-                                  padding: "8px 14px",
-                                  fontSize: 10,
-                                  letterSpacing: ".1em",
-                                  textTransform: "uppercase",
-                                }}
-                              >
-                                + Добавить
-                              </button>
-                            </div>
                           </td>
                         </tr>
                       ))}
@@ -589,57 +543,35 @@ export default function Admin() {
             )}
 
             {tab === 2 && (
-              <div
-                style={{
-                  background: "var(--bg)",
-                  border: "0.5px solid var(--border)",
-                }}
-              >
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                  <thead>
-                    <tr>
-                      <th style={thStyle}>#</th>
-                      <th style={thStyle}>Пользователь</th>
-                      <th style={thStyle}>Сумма</th>
-                      <th style={thStyle}>Статус</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {orders.map((o) => (
-                      <tr key={o.id}>
-                        <td style={{ ...tdStyle, color: "var(--text-muted)" }}>
-                          {o.id}
-                        </td>
-                        <td style={tdStyle}>{o.user_id}</td>
-                        <td style={{ ...tdStyle, fontWeight: 500 }}>
-                          {Number(o.total_amount).toLocaleString("ru-RU")} ₽
-                        </td>
-                        <td style={tdStyle}>
-                          <select
-                            value={o.status}
-                            onChange={(e) => updateStatus(o.id, e.target.value)}
-                            style={{
-                              background: "var(--bg-secondary)",
-                              color: "var(--text)",
-                              border: "0.5px solid var(--border)",
-                              padding: "5px 8px",
-                              fontSize: 11,
-                              outline: "none",
-                              cursor: "pointer",
-                            }}
-                          >
-                            {STATUSES.map((s) => (
-                              <option key={s} value={s}>
-                                {STATUS_LABEL[s]}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              ordersError ? (
+                <div className="shop-panel shop-account__empty" role="alert">
+                  <p>{ordersError}</p>
+                  <button className="store-button" type="button" onClick={() => setReload(value => value + 1)}>Попробовать снова</button>
+                </div>
+              ) : orders.length === 0 ? (
+                <p className="shop-panel shop-account__empty">Заказов пока нет</p>
+              ) : (
+                <div className="admin-orders" aria-label="Все заказы магазина">
+                  <table>
+                    <thead>
+                      <tr><th scope="col">Заказ</th><th scope="col">Профиль</th><th scope="col">Сумма</th><th scope="col">Статус</th><th scope="col">Действие</th></tr>
+                    </thead>
+                    <tbody>
+                      {orders.map(order => (
+                        <tr key={order.id}>
+                          <th scope="row">№ {order.id}</th>
+                          <td>{users.find(user => user.id === order.user_id)?.name || `№ ${order.user_id}`}</td>
+                          <td>{currency.format(order.total_amount)}</td>
+                          <td><span className="shop-order__status" data-status={order.status}>{STATUS_LABEL[order.status] || order.status}</span></td>
+                          <td>{order.status === "paid" && <button className="store-button" type="button" disabled={changingOrder !== null} onClick={() => shipOrder(order.id)}>
+                            {changingOrder === order.id ? "Сохраняем…" : "Отметить отправленным"}
+                          </button>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
             )}
           </>
         )}

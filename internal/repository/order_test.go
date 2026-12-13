@@ -1,7 +1,8 @@
 package repository
 
 import (
-	"database/sql"
+	"errors"
+	"fmt"
 	"shop/internal/model"
 	"testing"
 )
@@ -45,13 +46,13 @@ func TestOrder_Create(t *testing.T) {
 	if order.TotalAmount != 200 {
 		t.Errorf("total = %.2f, want 200", order.TotalAmount)
 	}
-	if order.Status != model.StatusPending {
-		t.Errorf("status = %q, want pending", order.Status)
+	if order.Status != model.StatusPaid {
+		t.Errorf("status = %q, want paid", order.Status)
 	}
 
 	user, _ := userRepo.GetByID(userID)
-	if user.Balance != 300 {
-		t.Errorf("balance = %.2f, want 300", user.Balance)
+	if user.Balance != 500 {
+		t.Errorf("balance = %.2f, want 500", user.Balance)
 	}
 	product, _ := productRepo.GetByID(productID)
 	if product.Stock != 8 {
@@ -59,14 +60,17 @@ func TestOrder_Create(t *testing.T) {
 	}
 }
 
-func TestOrder_Create_InsufficientBalance(t *testing.T) {
+func TestOrder_Create_DemoWithZeroBalance(t *testing.T) {
 	userRepo, productRepo, orderRepo := seedOrderTest(t)
-	userID := createUser(t, userRepo, 50)
+	userID := createUser(t, userRepo, 0)
 	productID := createProduct(t, productRepo, 100, 10)
 
-	_, err := orderRepo.Create(userID, []model.OrderItem{{ProductID: productID, Quantity: 1}})
-	if err == nil {
-		t.Error("expected error for insufficient balance")
+	order, err := orderRepo.Create(userID, []model.OrderItem{{ProductID: productID, Quantity: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if order.PaymentMethod != "demo" {
+		t.Fatalf("method %q", order.PaymentMethod)
 	}
 }
 
@@ -138,7 +142,7 @@ func TestOrder_Cancel_WrongUser(t *testing.T) {
 	}
 }
 
-func TestOrder_Cancel_NotPending(t *testing.T) {
+func TestOrder_Cancel_Shipped(t *testing.T) {
 	userRepo, productRepo, orderRepo := seedOrderTest(t)
 	userID := createUser(t, userRepo, 500)
 	productID := createProduct(t, productRepo, 100, 10)
@@ -148,7 +152,7 @@ func TestOrder_Cancel_NotPending(t *testing.T) {
 
 	err := orderRepo.Cancel(order.ID, userID)
 	if err == nil {
-		t.Error("expected error cancelling non-pending order")
+		t.Error("expected error cancelling shipped order")
 	}
 }
 
@@ -196,6 +200,93 @@ func TestOrder_Create_RollbackOnError(t *testing.T) {
 	}
 
 	user, _ := userRepo.GetByID(userID)
-	_ = user
-	_ = sql.ErrNoRows // just to avoid unused import
+	if user.Balance != 1000 {
+		t.Errorf("balance changed: %v", user.Balance)
+	}
+}
+
+func TestCheckout_ConcurrentLastItem(t *testing.T) {
+	for _, sameCart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("same cart=%t", sameCart), func(t *testing.T) {
+			database := newTestDB(t)
+			users, products, orders, carts := NewUserRepository(database), NewProductRepository(database), NewOrderRepository(database), NewCartRepository(database)
+			buyer := createUser(t, users, 0)
+			other := buyer
+			if !sameCart {
+				var err error
+				other, err = users.Create(model.User{Email: "other@test.com", Name: "Other", Role: model.RoleClient})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			productID := createProduct(t, products, 30, 1)
+			if err := carts.Upsert(buyer, productID, 1, ""); err != nil {
+				t.Fatal(err)
+			}
+			if !sameCart {
+				if err := carts.Upsert(other, productID, 1, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			for _, userID := range []int64{buyer, other} {
+				go func() { <-start; _, err := orders.Checkout(userID); results <- err }()
+			}
+			close(start)
+			successes := 0
+			for range 2 {
+				err := <-results
+				if err == nil {
+					successes++
+					continue
+				}
+				var business OrderError
+				if !errors.As(err, &business) {
+					t.Fatal(err)
+				}
+			}
+			if successes != 1 {
+				t.Fatalf("successful checkouts %d, want 1", successes)
+			}
+			product, err := products.GetByID(productID)
+			if err != nil || product.Stock != 0 {
+				t.Fatalf("stock after checkout: %+v, %v", product, err)
+			}
+			var cartCount int
+			if err := database.QueryRow(`SELECT COUNT(*) FROM cart_items`).Scan(&cartCount); err != nil {
+				t.Fatal(err)
+			}
+			wantCartCount := 0
+			if !sameCart {
+				wantCartCount = 1
+			}
+			if cartCount != wantCartCount {
+				t.Fatalf("remaining carts %d, want %d", cartCount, wantCartCount)
+			}
+		})
+	}
+}
+
+func TestOrder_CannotReopenShippedOrder(t *testing.T) {
+	users, products, orders := seedOrderTest(t)
+	userID := createUser(t, users, 0)
+	productID := createProduct(t, products, 10, 2)
+	order, err := orders.Create(userID, []model.OrderItem{{ProductID: productID, Quantity: 1}})
+	if err != nil || order.Status != model.StatusPaid {
+		t.Fatalf("expected a paid order: %+v, %v", order, err)
+	}
+	if err := orders.UpdateStatus(order.ID, model.StatusShipped); err != nil {
+		t.Fatal(err)
+	}
+	if err := orders.UpdateStatus(order.ID, model.StatusPaid); err == nil {
+		t.Fatal("shipped order reopened")
+	}
+	if _, err := orders.CancelAndGetProducts(order.ID, 0); err == nil {
+		t.Fatal("admin cancelled a shipped order")
+	}
+	updated, err := orders.GetByID(order.ID)
+	if err != nil || updated.Status != model.StatusShipped {
+		t.Fatalf("expected a shipped order: %+v, %v", updated, err)
+	}
 }

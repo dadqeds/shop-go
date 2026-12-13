@@ -24,8 +24,12 @@ type UpdateProfileRequest struct {
 func (h *UserHandler) Me(c *gin.Context) {
 	userID := c.MustGet("userID").(int64)
 	user, err := h.userService.GetByID(userID)
-	if err != nil || user == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "не найден"})
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "user.Me", err)
+		return
+	}
+	if user == nil {
+		reject(c, http.StatusNotFound, "user.Me", "не найден")
 		return
 	}
 	c.JSON(http.StatusOK, user)
@@ -35,11 +39,11 @@ func (h *UserHandler) UpdateMe(c *gin.Context) {
 	userID := c.MustGet("userID").(int64)
 	var req UpdateProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный формат запроса"})
+		reject(c, http.StatusBadRequest, "user.UpdateMe", "неверный формат запроса")
 		return
 	}
 	if err := h.userService.UpdateProfile(userID, req.Name, req.CurrentPassword, req.NewPassword); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		fail(c, http.StatusBadRequest, "user.UpdateMe", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "профиль обновлён"})

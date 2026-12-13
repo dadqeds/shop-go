@@ -98,7 +98,6 @@ export const userAPI = {
 
 export const adminAPI = {
   getUsers: () => api.get('/admin/users'),
-  addBalance: (id, amount) => api.post(`/admin/users/${id}/balance`, { amount }),
   getOrders: () => api.get('/admin/orders'),
   updateOrderStatus: (id, status) => api.put(`/admin/orders/${id}/status`, { status }),
   createProduct: (data) => api.post('/admin/products', data),

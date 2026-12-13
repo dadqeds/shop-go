@@ -19,7 +19,7 @@ type User struct {
 	PasswordHash string    `json:"-"`
 	Name         string    `json:"name"`
 	Role         Role      `json:"role"`
-	Balance      float64   `json:"balance"`
+	Balance      float64   `json:"-"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
